@@ -33,7 +33,9 @@ export function ReviewWorkspace({
   const [editedScore, setEditedScore] = useState<number | null>(initialResponses[0]?.teacherReviews?.[0]?.editedJson?.conceptualUnderstanding?.overallLevel?.score ?? null);
 
   const currentResp = responses[selectedIndex];
-  const aiAnalysis = currentResp?.aiAnalyses?.[0]?.analysisJson;
+  const job = currentResp?.ResponseProcessingJob?.[0]?.status;
+  const pending = ['RUNNING', 'QUEUED', 'RETRY_SCHEDULED'].includes(job);
+  const aiAnalysis = job && job !== 'COMPLETED' ? null : currentResp?.aiAnalyses?.[0]?.analysisJson;
   const existingReview = currentResp?.teacherReviews?.[0];
 
   const handleApprove = async (approved: boolean) => {
@@ -42,16 +44,7 @@ export function ReviewWorkspace({
     try {
       let editedJson = undefined;
       if (editedScore !== null && aiAnalysis) {
-        editedJson = {
-          ...aiAnalysis,
-          conceptualUnderstanding: {
-            ...aiAnalysis.conceptualUnderstanding,
-            overallLevel: {
-              ...aiAnalysis.conceptualUnderstanding?.overallLevel,
-              score: editedScore,
-            },
-          },
-        };
+        editedJson = { conceptualUnderstanding: { overallLevel: { score: editedScore } } };
       }
 
       const saved = await submitTeacherReview({
@@ -77,7 +70,8 @@ export function ReviewWorkspace({
     setIsSubmitting(true);
     try {
       await reanalyzeStudentResponse(currentResp.id);
-      alert('Yapay zeka analizi yeniden başlatıldı.');
+      setResponses(prev => prev.map(row => row.id === currentResp.id
+        ? { ...row, ResponseProcessingJob: [{ status: 'QUEUED' }] } : row));
     } catch (err: any) {
       alert(err.message || 'Yeniden analiz başlatılamadı');
     } finally {
@@ -118,7 +112,7 @@ export function ReviewWorkspace({
             </h3>
             {responses.map((resp, idx) => {
               const student = resp.attempt?.studentRoster;
-              const isApproved = ['APPROVED', 'APPROVED_WITH_CHANGES'].includes(resp.teacherReviews?.[0]?.status);
+              const isApproved = (!resp.ResponseProcessingJob?.length || resp.ResponseProcessingJob[0].status === 'COMPLETED') && ['APPROVED', 'APPROVED_WITH_CHANGES'].includes(resp.teacherReviews?.[0]?.status);
               return (
                 <button
                   key={resp.id}
@@ -165,7 +159,7 @@ export function ReviewWorkspace({
                 </div>
                 <button
                   onClick={handleReanalyze}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || pending}
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg transition"
                 >
                   <RefreshCw className="w-3.5 h-3.5" /> Yeniden Analiz Et
@@ -323,7 +317,13 @@ export function ReviewWorkspace({
                   </div>
                 </div>
               ) : (
-                <p className="text-xs text-slate-500">Bu yanıt için henüz yapay zeka analizi üretilmemiştir.</p>
+                <div className="text-sm text-slate-700" role="status">
+                  {job === 'FAILED' ? 'Analiz tamamlanamadı. Yeniden analiz etmeyi deneyin.'
+                    : job === 'RETRY_SCHEDULED' ? 'Analiz tekrar denenecek.'
+                    : pending ? 'Yanıt alındı. Analiz sırada veya işleniyor.' : 'Bu yanıt için henüz analiz yok.'}
+                  <button className="ml-2 p-2 font-semibold text-indigo-700 underline" type="button"
+                    onClick={() => window.location.reload()}>Durumu yenile</button>
+                </div>
               )}
             </div>
           </div>

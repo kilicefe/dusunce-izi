@@ -54,6 +54,10 @@ export function StudentExamPortal({
   const [audioError, setAudioError] = useState('');
   const [mediaError, setMediaError] = useState('');
   const [mediaUploadCount, setMediaUploadCount] = useState(0);
+  const objectUrls = useRef(new Set<string>());
+  function releasePreview(url: string) {
+    if (objectUrls.current.delete(url)) URL.revokeObjectURL(url);
+  }
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaChunksRef = useRef<Blob[]>([]);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -124,6 +128,7 @@ export function StudentExamPortal({
 
   useEffect(() => {
     return () => {
+      for (const url of objectUrls.current) releasePreview(url);
       if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
       const recorder = mediaRecorderRef.current;
       if (recorder && recorder.state !== 'inactive') recorder.stop();
@@ -154,10 +159,9 @@ export function StudentExamPortal({
         blob: input.blob,
         fileName: input.fileName,
       });
-      return {
-        storageValue: result.target.storageReference,
-        previewUrl: URL.createObjectURL(input.blob),
-      };
+      const previewUrl = URL.createObjectURL(input.blob);
+      objectUrls.current.add(previewUrl);
+      return { storageValue: result.target.storageReference, previewUrl };
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
       const publicMessage = message && !message.startsWith('MEDIA_')
@@ -287,6 +291,7 @@ export function StudentExamPortal({
             kind: 'audio',
             questionId: recordedQuestionId,
           });
+          if (audioUrls[recordedQuestionId]) releasePreview(audioUrls[recordedQuestionId].previewUrl);
           markDirty(recordedQuestionId);
           setAudioUrls((current) => ({
             ...current,
@@ -353,7 +358,7 @@ export function StudentExamPortal({
           </div>
           <h1 className="text-xl font-bold text-slate-900">Sınavınız Başarıyla Tamamlandı!</h1>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Yanıtlarınız kaydedildi. Öğretmeninizin paylaştığı geri bildirimleri bu sayfada görebilirsiniz.
+            Yanıtlarınız kaydedildi. Öğretmeninizin paylaştığı geri bildirimleri görmek için bu sayfayı yenileyin veya kişisel kodunuzla tekrar giriş yapın.
           </p>
           {questions.map((question: { id: string; title: string }) => {
             const note = initialAttempt.responses.find((r: { questionId: string }) => r.questionId === question.id)?.feedback;
@@ -508,6 +513,14 @@ export function StudentExamPortal({
                       <div key={idx} className="w-20 h-20 rounded-lg overflow-hidden border border-slate-200 relative shrink-0">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src={image.previewUrl} alt={`Cevap görseli ${idx + 1}`} className="w-full h-full object-cover" />
+                        <button type="button" disabled={busy || isRecording} aria-label={`Görsel ${idx + 1} kaldır`}
+                          className="absolute right-0 top-0 h-8 w-8 rounded-bl-xl bg-slate-900 text-lg text-white"
+                          onClick={() => {
+                            releasePreview(image.previewUrl);
+                            setImageLists(prev => ({ ...prev, [currentQ.id]: prev[currentQ.id].filter(item => item !== image) }));
+                            markDirty(currentQ.id);
+                            setMediaError('');
+                          }}>×</button>
                       </div>
                     ))}
                   </div>
@@ -551,8 +564,17 @@ export function StudentExamPortal({
 
                 {audioUrls[currentQ.id] && (
                   <div className="p-3 bg-white rounded-lg border border-slate-200 space-y-2 text-emerald-700 font-bold">
-                    <div>✓ Ses kaydı başarıyla eklendi ({audioDurations[currentQ.id] || 0} sn)</div>
+                    <div>✓ Ses kaydı eklendi ({audioDurations[currentQ.id] || 0} sn)</div>
                     <audio controls src={audioUrls[currentQ.id].previewUrl} className="w-full" />
+                    <button type="button" disabled={busy || isRecording} className="p-2 text-red-700" onClick={() => {
+                      releasePreview(audioUrls[currentQ.id].previewUrl);
+                      setAudioUrls(prev => {
+                        const next = { ...prev };
+                        delete next[currentQ.id];
+                        return next;
+                      });
+                      markDirty(currentQ.id);
+                    }}>Kaydı kaldır</button>
                   </div>
                 )}
               </div>

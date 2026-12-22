@@ -65,6 +65,7 @@ export async function getExamReviewList(examId: string) {
         textResponse: true,
         imageResponses: true,
         audioResponse: true,
+        ResponseProcessingJob: { orderBy: { createdAt: 'desc' }, take: 1, select: { status: true } },
         ocrResults: { orderBy: { processedAt: 'desc' }, take: 1 },
         transcriptions: { orderBy: { processedAt: 'desc' }, take: 1 },
         aiAnalyses: { orderBy: { createdAt: 'desc' }, take: 1 },
@@ -134,12 +135,14 @@ export async function submitTeacherReview(payload: {
         where: { id: decision.studentResponseId },
         select: {
           attempt: { select: { submittedAt: true, status: true, exam: { select: { id: true, teacherId: true } } } },
+          ResponseProcessingJob: { orderBy: { createdAt: 'desc' }, take: 1, select: { status: true } },
           aiAnalyses: { orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, analysisJson: true } },
         },
       });
       const analysis = response?.aiAnalyses[0];
       if (!response?.attempt.submittedAt || !reviewableAttemptStatuses.includes(response.attempt.status)
           || (teacher.role !== 'ADMIN' && response.attempt.exam.teacherId !== teacher.id)
+          || (response.ResponseProcessingJob?.length && response.ResponseProcessingJob[0].status !== 'COMPLETED')
           || !analysis || analysis.id !== decision.aiAnalysisId) throw new Error('FORBIDDEN');
       // Only the score is editable. Never trust client-supplied evidence or conclusions.
       const editedJson = decision.editedJson ? QualitativeAnalysisSchema.parse(analysis.analysisJson) : undefined;

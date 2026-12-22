@@ -85,7 +85,7 @@ export default function StudentExamLoginPage({ params }: { params: Promise<{ sho
           <label className="block font-semibold text-slate-700">
             Kişisel öğrenci kodu *
             <input required autoComplete="off" spellCheck={false} value={code} onChange={e => setCode(e.target.value)}
-              placeholder="Öğretmeninizin verdiği 12 haneli kod" className="mt-1 w-full rounded-xl border border-slate-200 p-3 font-mono uppercase" />
+              placeholder="Öğretmeninizin verdiği 12 karakterli kod" className="mt-1 w-full rounded-xl border border-slate-200 p-3 font-mono uppercase" />
           </label>
           <button
             type="submit"
@@ -93,12 +93,12 @@ export default function StudentExamLoginPage({ params }: { params: Promise<{ sho
             className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition shadow-sm flex items-center justify-center gap-2"
           >
             <LogIn className="w-4 h-4" />
-            {isSubmitting ? 'Giriş Yapılıyor...' : 'Sınava Başla'}
+            {isSubmitting ? 'Giriş Yapılıyor...' : 'Sınava Başla / Sonucu Gör'}
           </button>
         </form>
 
-        <div className="pt-4 border-t border-slate-100 text-[11px] text-slate-400 text-center">
-          EduAnalytics360 — Pedagojik Çoklu-Modlu Yanıt Altyapısı
+        <div className="pt-4 border-t border-slate-100 text-[11px] text-slate-600 text-center">
+          EduAnalytics360 — Öğrenci girişi
         </div>
       </div>
     </div>

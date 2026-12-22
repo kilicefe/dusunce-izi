@@ -53,6 +53,20 @@ describe('student exam login errors', () => {
     expect(prismaMock.examAttempt.findUnique).not.toHaveBeenCalled();
   });
 
+  it('allows read-only feedback after closing only for students who submitted', async () => {
+    prismaMock.exam.findFirst.mockResolvedValue({
+      id: 'exam', shortCode: 'ABC123', status: 'CLOSED', showFeedbackAfterApproval: true,
+      classroom: { roster: [{ id: 'student', schoolNumber: '253' }] },
+    });
+    const login = () => loginStudentForExam('ABC123', '253', studentCode('exam', 'student'));
+    prismaMock.examAttempt.findUnique.mockResolvedValue(null);
+    expect((await login()).ok).toBe(false);
+    expect(prismaMock.examAttempt.create).not.toHaveBeenCalled();
+    prismaMock.examAttempt.findUnique.mockResolvedValue({ id: 'done', submittedAt: new Date(), status: 'TEACHER_REVIEWED' });
+    expect((await login()).ok).toBe(true);
+    expect(prismaMock.examAttempt.update).toHaveBeenCalledTimes(1);
+  });
+
   it('refreshes teacher views after a student starts an exam', async () => {
     prismaMock.exam.findFirst.mockResolvedValue({
       id: 'exam-1',

@@ -1,97 +1,28 @@
-# DÜŞÜNCE İZİ - Öğretmen Kullanım Kılavuzu
+# EduAnalytics360 öğretmen kılavuzu
 
-Bu kullanım kılavuzu, DÜŞÜNCE İZİ sistemini sınıflarınızda etkin şekilde kullanabilmeniz için adım adım hazırlanmıştır.
+## Sınıfınızı hazırlayın
 
----
+1. Google ile oturum açın. Üst menüde **Sınıflarım ve Öğrenciler** bölümüne girip **Yeni Sınıf Ekle** seçeneğini kullanın. Telefonda aynı bölümü **Sınıflar** altında bulabilirsiniz.
+2. Sınıfı, şubeyi ve eğitim yılını kontrol edip kaydedin. **Detay & Kadro** ekranında öğrencileri tek tek ekleyebilir veya CSV dosyası yükleyebilirsiniz.
+3. CSV için UTF-8 kullanın. Örnek ilk satır `okul_no,ad,soyad` ve ikinci satır `104,Deniz,Örnek` olabilir. Noktalı virgül de desteklenir. Önizlemede hatalı veya yinelenen numaraları inceleyin.
+4. Üstteki **EduAnalytics360** bağlantısı sizi her sayfadan ana ekrana döndürür.
 
-## İçindekiler
-1. [Giriş ve Hesaba Erişim](#1-giriş-ve-hesaba-erişim)
-2. [Sınıf ve Öğrenci Listesi Yönetimi](#2-sınıf-ve-öğrenci-listesi-yönetimi)
-3. [Açık Uçlu Sınav Oluşturma](#3-açık-uçlu-sınav-oluşturma)
-4. [Kavram, Yanılgı ve HOTS Tanımlama](#4-kavram-yanılgı-ve-hots-tanımlama)
-5. [Sınav Yayımlama, Bağlantı ve QR Kod](#5-sınav-yayımlama-bağlantı-ve-qr-kod)
-6. [Öğrenci Sınav Deneyimi ve Güvenli Giriş](#6-öğrenci-sınav-deneyimi-ve-güvenli-giriş)
-7. [İnceleme Kuyruğu (Teacher Review Queue)](#7-inceleme-kuyruğu-teacher-review-queue)
-8. [Analitik ve Raporlama Paneli](#8-analitik-ve-raporlama-paneli)
-9. [Dışa Aktarma (CSV ve Yazdırılabilir PDF)](#9-dışa-aktarma-csv-ve-yazdırılabilir-pdf)
-10. [KVKK ve Veri Gizliliği Kontrolleri](#10-kvkk-ve-veri-gizliliği-kontrolleri)
+## Sınavı oluşturun ve paylaşın
 
----
+**Sınavlar** bölümünde **Yeni Sınav Tanımla** düğmesine basın. Başlığı, sınıfı, dersi ve soru metnini girin. Her beklenen kavramı ve olası kavram yanılgısını ayrı satıra yazın. Öğretmen notları ve değerlendirme ölçütleri öğrenciye gösterilmez. Soruları sıralayıp sınavı kaydedin.
 
-## 1. Giriş ve Hesaba Erişim
-- Öğretmen e-posta adresiniz veya kurumsal Google hesabınız ile sisteme giriş yapın.
-- Sol navigasyon menüsünden Dashboard (Gösterge Paneli), Sınıflar, Sınavlar ve İnceleme Kuyruğu bölümlerine erişebilirsiniz.
+**Yayınla** düğmesi öğrenci girişini açar. **Yönet** ekranındaki öğrenci bağlantısını sınıfla paylaşın. **Kişisel öğrenci kodları** listesinden her öğrenciye sadece kendi 12 karakterli kodunu özel olarak verin. Listeyi projeksiyona yansıtmayın. Okul numarası ve kişisel kod birlikte kullanılır. Bir öğrenci tekrar girerse önceki oturumu geçersiz olur.
 
----
+## Öğrencinin izleyeceği adımlar
 
-## 2. Sınıf ve Öğrenci Listesi Yönetimi
-1. **Sınıf Ekleme**: "Sınıflar" sekmesinden `Sınıf Ekle` butonuna tıklayın. Sınıf adı (ör. *8-A Fen Bilimleri*), kademe ve akademik yılı girin.
-2. **Öğrenci Listesi İçe Aktarma (CSV)**: Hazırladığınız CSV dosyasında `OkulNo`, `Ad`, `Soyad` sütunlarını ekleyerek tek tıkla toplu içe aktarabilirsiniz.
-3. **Anonim Güvenlik**: Öğrenciler sınav portalına girerken yalnızca okul numaralarını kullanırlar; kişisel şifre gerekmez.
+- Sınav bağlantısını aç, okul numaranı ve kişisel kodunu gir. Soru düğmeleriyle geçiş yap.
+- Metin yazabilir, soru başına beş görsele kadar ekleyebilir ve mikrofon izni vererek ses kaydedebilirsin. Yanlış dosyayı kaldırdıktan sonra yanıtını kaydet.
+- **Bu Sorunun Yanıtını Kaydet** ile sunucuya kaydet. Aynı sekmede sayfayı yenilersen yazı taslağın geri gelebilir. Kaydedilmeyen ses ve fotoğraf için bu güvence yok.
+- **Sınavı Tamamla ve Gönder** tüm değiştirilmiş yanıtları kaydeder. Boş soru uyarısını kontrol et. Başarı ekranını görene kadar sekmeyi kapatma. Teslimden sonra yanıtları değiştiremezsin.
+- Öğretmenin paylaşımı açtıysa onaylanan geri bildirimi aynı bağlantı ve kodla görebilirsin. Ortak cihazda özel pencere kullan ve işin bitince tüm özel pencereleri kapat.
 
----
+## Değerlendirme ve rapor
 
-## 3. Açık Uçlu Sınav Oluşturma
-1. "Sınavlar" sekmesinden `Yeni Sınav Oluştur` butonuna tıklayın.
-2. Sınav başlığı, ders, ünite ve konu bilgilerini doldurun.
-3. Soruları ekleyin. Her soru için öğrenci yanıt modlarını seçin:
-   - **Metin (Doğrudan Klavye)**
-   - **El Yazısı / Çizim Görseli (Kamera/Fotoğraf)**
-   - **Sesli Açıklama (Mikrofon)**
-   - **Çoklu Temsil (Çoklu Mod)**
+**Kapat** yeni yanıtları durdurur. **Yönet** ekranından incelemeye girin ve öğrencinin ilgili sorusunu seçin. Analiz sıradaysa **Durumu yenile** düğmesini kullanın. Hata durumunda yeniden analiz isteyin. Özgün öğrenci yanıtını inceleyin, gerekiyorsa kavramsal anlama puanını 0–4 aralığında düzeltin ve geri bildirim yazın. Son kararı öğretmen verir.
 
----
-
-## 4. Kavram, Yanılgı ve HOTS Tanımlama
-Yapay zekanın nitel analizi doğru yapabilmesi için her soruya pedagogical pedagojik kriterler ekleyin:
-- **Beklenen Kavramlar**: Temel (Essential), Destekleyici (Supporting) veya Seçmeli kavramları girin.
-- **Kavram Yanılgıları**: Sık karşılaşılan yanılgı kodlarını ve açıklamalarını girin (ör. *MIS-01: Isı ile sıcaklığın aynı kavram sanılması*).
-- **HOTS (Üst Düzey Düşünme Becerileri)**: Analiz, Değerlendirme, Yaratma, Nedensellik vb. boyutları işaretleyin.
-- **Argümantasyon Kriterleri**: İddia, Kanıt, Gerekçe gereksinimlerini belirleyin.
-
----
-
-## 5. Sınav Yayımlama, Bağlantı ve QR Kod
-- Hazırladığınız sınavı `Yayımla` butonuna basarak aktifleştirin.
-- Sistem otomatik olarak:
-  - Benzersiz erişim bağlantısı (URL)
-  - 6 haneli Sınav Kodu
-  - İndirilebilir ve tahtaya yansıtılabilir **QR Kod** üretir.
-
----
-
-## 6. Öğrenci Sınav Deneyimi ve Güvenli Giriş
-- Öğrenci bağlantıyı açar veya QR kodu okutur.
-- Okul numarasını girerek sınav oturumunu başlatır.
-- Soruları metin yazarak, kağıda çizdiğinin fotoğrafını çekerek veya ses kaydı alarak yanıtlar.
-- Bağlantı kopmalarına karşı yanıtlar yerel cihazda anlık taslak olarak korunur.
-
----
-
-## 7. İnceleme Kuyruğu (Teacher Review Queue)
-- Yapay zeka (Gemini 2.5 Pro) öğrenci yanıtlarını OCR, ses deşifresi ve nitel analiz ile işler.
-- Üretilen analizler pedagojik doğrulama için **İnceleme Kuyruğuna** düşer.
-- Öğretmen olarak:
-  - **Onayla (Approve)**: Yapay zeka tespitlerini olduğu gibi kabul edin.
-  - **Düzelterek Onayla (Edit & Approve)**: Seviye, yanılgı veya argümantasyon puanlarını güncelleyin.
-  - **Reddet (Reject)**: Yanıltıcı veya uygunsuz yanıtları analitikten hariç tutun.
-
----
-
-## 8. Analitik ve Raporlama Paneli
-- **Kavramsal Anlama Dağılımı**: Seviye 0 ile Seviye 3 arasındaki öğrenci dağılımlarını görün.
-- **Kavram Yanılgısı Analizi**: Sınıfta en sık tekrarlanan bilimsel yanlış anlamaları grafiklerle inceleyin.
-- **HOTS Matrisi**: Üst düzey düşünme becerilerindeki gelişim ve eksiklikleri izleyin.
-- **Öğretimsel Öneriler (Instructional Recommendations)**: Yapay zeka ve öğretmen doğrulamalarıyla üretilen sınıf içi mikro müdahale ve ders planı adımlarını inceleyin.
-
----
-
-## 9. Dışa Aktarma (CSV ve Yazdırılabilir PDF)
-- **Öğretmen Detaylı CSV**: Tüm öğrenci isimleri, yanıt detayları ve puan matrisi. (Formül enjeksiyon korumalıdır).
-- **Anonimleştirilmiş Araştırma CSV**: Öğrenci PII verilerinden arındırılmış, pseudonymous ID'li veri seti.
-- **Rapor Yazdır / PDF**: A4 formatına tam uyumlu, sınıf ve öğrenci gelişim karneleri.
-
----
-
-## 10. KVKK ve Veri Gizliliği Kontrolleri
-- İstediğiniz zaman öğrenci kayıtlarını anonimleştirebilir veya medya dosyalarını (ses/görsel) veri saklama politikası gereği silebilirsiniz.
+Analitik ekranından sınıf sonuçlarını inceleyin ve gerekirse CSV raporu indirin. Henüz puanlanmamış yanıtları sıfır olarak yorumlamayın. Dosyayı yalnız yetkili kişilerle paylaşın. Pilot öncesinde okulunuzun veri saklama ve aydınlatma süreçlerini tamamlayın.

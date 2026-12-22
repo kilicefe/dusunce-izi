@@ -148,7 +148,7 @@ export async function loginStudentForExam(shortCode: string, schoolNumber: strin
       return { ok: false as const, error: 'Belirtilen koda sahip aktif sınav bulunamadı' };
     }
 
-    if (exam.status !== 'PUBLISHED') {
+    if (exam.deletedAt || (exam.status !== 'PUBLISHED' && exam.status !== 'CLOSED')) {
       return { ok: false as const, error: 'Bu sınav henüz öğrenci erişimine açılmamıştır' };
     }
 
@@ -172,6 +172,9 @@ export async function loginStudentForExam(shortCode: string, schoolNumber: strin
       },
     });
 
+    if (exam.status === 'CLOSED' && (!attempt?.submittedAt || !exam.showFeedbackAfterApproval)) {
+      return { ok: false as const, error: 'Sınav kapandı. Yeni yanıt kabul edilmiyor.' };
+    }
     if (attempt && (['EXPIRED', 'INVALIDATED'].includes(attempt.status) ||
         (!exam.allowResume && attempt.status === 'IN_PROGRESS'))) {
       return { ok: false as const, error: 'Bu oturuma tekrar giriş yapılamıyor.' };
@@ -260,7 +263,7 @@ export async function getStudentAttemptData(shortCode: string) {
   const attemptToken = await sessionToken(shortCode);
   if (isDbAvailable()) {
     const attempt = await prisma.examAttempt.findUnique({
-      where: { attemptTokenHash: hashAttemptToken(attemptToken) },
+      where: { attemptTokenHash: hashAttemptToken(attemptToken), exam: { deletedAt: null, status: { in: ['PUBLISHED', 'CLOSED'] } } },
       select: {
         id: true, status: true, submittedAt: true,
         studentRoster: { select: { firstName: true, lastName: true, schoolNumber: true } },
@@ -289,23 +292,24 @@ export async function getStudentAttemptData(shortCode: string) {
       },
     });
     if (!attempt || attempt.exam.shortCode !== shortCode || ['INVALIDATED', 'EXPIRED'].includes(attempt.status)) return null;
+    const submitted = Boolean(attempt.submittedAt);
     return {
-      id: attempt.id, status: attempt.status, submitted: Boolean(attempt.submittedAt),
+      id: attempt.id, status: attempt.status, submitted,
       exam: attempt.exam, studentRoster: attempt.studentRoster,
       responses: await Promise.all(
         attempt.responses.map(async (response) => ({
           questionId: response.questionId,
-          textResponse: response.textResponse,
+          textResponse: submitted ? null : response.textResponse,
           feedback: attempt.submittedAt && attempt.exam.showFeedbackAfterApproval &&
             ['APPROVED', 'APPROVED_WITH_CHANGES'].includes(response.teacherReviews[0]?.status)
               ? response.teacherReviews[0]?.feedbackText : null,
-          imageResponses: await Promise.all(
+          imageResponses: submitted ? [] : await Promise.all(
             response.imageResponses.map(async (image) => ({
               ...image,
               signedUrl: await createSignedMediaUrl(image.storageUrl),
             }))
           ),
-          audioResponse: response.audioResponse
+          audioResponse: !submitted && response.audioResponse
             ? {
                 ...response.audioResponse,
                 signedUrl: await createSignedMediaUrl(response.audioResponse.storageUrl),

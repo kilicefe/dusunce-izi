@@ -60,6 +60,8 @@ export function ExamManager({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  const [pendingExam, setPendingExam] = useState<string | null>(null);
+
   // Form State
   const [title, setTitle] = useState('');
   const [subject, setSubject] = useState('Fen Bilimleri');
@@ -124,13 +126,15 @@ export function ExamManager({
   };
 
   const handleTogglePublish = async (examId: string, currentStatus: string) => {
+    if (pendingExam) return;
+    setPendingExam(examId);
     const newStatus = currentStatus === 'PUBLISHED' ? 'CLOSED' : 'PUBLISHED';
     try {
       const updated = await updateExamStatus(examId, newStatus);
-      setExams(exams.map((e) => (e.id === examId ? { ...e, status: updated.status } : e)));
+      setExams(prev => prev.map(e => e.id === examId ? { ...e, status: updated.status } : e));
     } catch (err: any) {
-      alert(err.message || 'Durum güncellenemedi');
-    }
+      alert('Durum güncellenemedi. Yenileyip tekrar deneyin.');
+    } finally { setPendingExam(null); }
   };
 
   const handleDeleteExam = async (examId: string) => {
@@ -153,7 +157,7 @@ export function ExamManager({
             Sınıf İçi Sınav ve Açık Uçlu Analiz Yönetimi
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Geleneksel kağıt ve çoklu-modlu cevaplar için otomatik pedagojik yapay zeka analiz sınavları tanımlayın.
+            Sınav hazırlayın, öğrenci yanıtlarını inceleyin ve sınıf raporlarını görüntüleyin.
           </p>
         </div>
         <button
@@ -259,8 +263,9 @@ export function ExamManager({
               </div>
 
               {/* Action Buttons */}
-              <div className="bg-slate-50 p-3 border-t border-slate-100 flex items-center justify-between gap-2">
+              <div className="bg-slate-50 p-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                 <button
+                  disabled={!!pendingExam}
                   onClick={() => handleTogglePublish(exam.id, exam.status)}
                   className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition ${
                     exam.status === 'PUBLISHED'
@@ -268,7 +273,7 @@ export function ExamManager({
                       : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                   }`}
                 >
-                  {exam.status === 'PUBLISHED' ? 'Kapat' : 'Yayınla'}
+                  {pendingExam === exam.id ? 'Güncelleniyor…' : exam.status === 'PUBLISHED' ? 'Kapat' : 'Yayınla'}
                 </button>
 
                 <div className="flex items-center gap-1.5">

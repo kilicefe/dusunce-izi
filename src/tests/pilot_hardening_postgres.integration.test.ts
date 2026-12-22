@@ -1,15 +1,41 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import prisma from '../lib/prisma';
 import { hashAttemptToken } from '../lib/attemptTokens';
 import {
   claimNextProcessingJob,
+  drainProcessingQueue,
   completeProcessingJob,
   enqueueDurableResponseProcessing,
   failProcessingJob,
 } from '../lib/durableProcessingQueue';
 
-const databaseAvailable = Boolean(process.env.DATABASE_URL);
+import { processDurableResponseJob } from '../lib/databaseProcessingWorker';
+import { createStudentMediaUploadTarget, getStudentAttemptData, saveStudentResponse, submitStudentExamAttempt } from '../app/actions/studentExamActions';
+import { submitTeacherReview } from '../app/actions/multimodalActions';
+
+const session = vi.hoisted(() => ({ token: '', teacher: '' }));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => ({ value: session.token }) }) }));
+vi.mock('../lib/auth', () => ({ requireTeacher: async () => ({ id: session.teacher, role: 'TEACHER' }) }));
+vi.mock('../lib/auditLogger', () => ({ createAuditLog: vi.fn() }));
+vi.mock('@supabase/supabase-js', () => {
+  const blob = (path: string) => path.endsWith('.png')
+    ? new Blob([new Uint8Array([137,80,78,71,13,10,26,10])], { type: 'image/png' })
+    : new Blob([new Uint8Array([26,69,223,163])], { type: 'audio/webm' });
+  const api = {
+    createSignedUploadUrl: async () => ({ data: { signedUrl: 'https://example.test/upload' } }),
+    createSignedUrl: async () => ({ data: { signedUrl: 'https://example.test/read' } }),
+    download: async (path: string) => ({ data: blob(path) }),
+    info: async (path: string) => ({ data: { contentType: blob(path).type, size: blob(path).size } }),
+  };
+  return { createClient: () => ({ storage: { from: () => api } }) };
+});
+
+// Claiming work is global. Never use a shared or remote queue for these tests.
+const url = process.env.DATABASE_URL ? new URL(process.env.DATABASE_URL) : null;
+const databaseAvailable = !!url && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  && (url.pathname === '/dusunce_izi_test' || process.env.ISOLATED_QUEUE_TEST === 'true');
 
 describe.runIf(databaseAvailable)('pilot hardening PostgreSQL integration', () => {
   const suffix = randomUUID();
@@ -18,6 +44,7 @@ describe.runIf(databaseAvailable)('pilot hardening PostgreSQL integration', () =
   let examId: string | undefined;
 
   afterAll(async () => {
+    vi.unstubAllEnvs();
     if (examId) await prisma.exam.deleteMany({ where: { id: examId } });
     if (classroomId) await prisma.classroom.deleteMany({ where: { id: classroomId } });
     if (teacherId) await prisma.user.deleteMany({ where: { id: teacherId } });
@@ -115,6 +142,70 @@ describe.runIf(databaseAvailable)('pilot hardening PostgreSQL integration', () =
     expect(completed.status).toBe('COMPLETED');
     expect(completed.workerId).toBeNull();
     expect(completed.leaseExpiresAt).toBeNull();
+  }, 30_000);
+
+  it('persists private photo/audio, processes both questions and releases only teacher-approved feedback', async () => {
+    vi.stubEnv('SUPABASE_URL', 'https://example.test');
+    vi.stubEnv('SUPABASE_SECRET_KEY', 'test-only');
+    session.token = randomUUID();
+    const classroom = await prisma.classroom.create({ data: {
+      name: 'Media', grade: '8', academicYear: '2026-2027',
+      teacher: { create: { email: suffix + '@example.test', name: 'Media QA' } },
+      roster: { create: { schoolNumber: '707', firstName: 'Test', lastName: 'Demo' } },
+    }, include: { roster: true } });
+    const { teacherId, id: classroomId } = classroom;
+    const shortCode = randomUUID().slice(0, 8);
+    try {
+      const exam = await prisma.exam.create({ data: {
+        teacherId, classroomId, shortCode, title: 'Media', subject: 'Fen', status: 'PUBLISHED',
+        questions: { create: [1, 2].map(questionOrder => ({
+          questionOrder, title: 'Soru', questionText: 'Neden?', teacherRubric: 'PRIVATE-RUBRIC',
+          allowedResponseModes: ['HANDWRITTEN_IMAGE', 'AUDIO_EXPLANATION'], targetedSkills: ['causalReasoning'],
+        })) },
+        attempts: { create: { studentRosterId: classroom.roster[0].id, attemptTokenHash: hashAttemptToken(session.token), status: 'IN_PROGRESS' } },
+      }, include: { attempts: true, questions: true } });
+      const attemptId = exam.attempts[0].id;
+      const first = { shortCode, attemptId, questionId: exam.questions[0].id };
+      const second = { ...first, questionId: exam.questions[1].id };
+      const image = await createStudentMediaUploadTarget({ ...first, kind: 'image', mimeType: 'image/png', fileSize: 8 });
+      const audio = await createStudentMediaUploadTarget({ ...second, kind: 'audio', mimeType: 'audio/webm', fileSize: 4 });
+      if (!image.ok || !audio.ok) throw new Error('Expected signed media targets');
+      await expect(saveStudentResponse({ ...second, imageUrls: [image.target.storageReference] })).rejects.toThrow();
+      await saveStudentResponse({ ...first, imageUrls: [image.target.storageReference] });
+      await saveStudentResponse({ ...second, audioUrl: audio.target.storageReference, audioDuration: 4 });
+      const saved = JSON.stringify(await getStudentAttemptData(shortCode));
+      expect(saved).not.toContain('PRIVATE-RUBRIC');
+      expect(saved).toContain('https://example.test/read');
+      expect(saved).not.toContain(session.token);
+      await submitStudentExamAttempt(shortCode, attemptId);
+      await expect(saveStudentResponse({ ...first, typedText: 'Late' })).rejects.toThrow();
+      const status = async () => (await prisma.examAttempt.findUniqueOrThrow({ where: { id: attemptId } })).status;
+      for (const expected of ['PROCESSING', 'NEEDS_TEACHER_REVIEW']) {
+        const result = await drainProcessingQueue({ workerId: suffix, handler: processDurableResponseJob });
+        expect(result).toEqual({ claimed: 1, failed: 0, completed: 1 });
+        expect(await status()).toBe(expected);
+      }
+      const snapshots = await prisma.multimodalResponseSnapshot.findMany({ where: { attemptId } });
+      expect(snapshots.some(row => row.ocrText)).toBe(true);
+      expect(snapshots.some(row => row.transcriptText)).toBe(true);
+      const analyses = await prisma.aIAnalysis.findMany({ where: { studentResponse: { attemptId } } });
+      expect(analyses).toHaveLength(2);
+      for (const [index, analysis] of analyses.entries()) {
+        const payload = { studentResponseId: analysis.studentResponseId, aiAnalysisId: analysis.id,
+          approved: true, feedbackText: 'İyi açıklama', editedJson: { conceptualUnderstanding: { overallLevel: { score: 4 } } } };
+        session.teacher = randomUUID();
+        await expect(submitTeacherReview(payload)).rejects.toThrow('FORBIDDEN');
+        session.teacher = teacherId;
+        await submitTeacherReview(payload);
+        expect(await status()).toBe(index ? 'TEACHER_REVIEWED' : 'NEEDS_TEACHER_REVIEW');
+      }
+      await submitStudentExamAttempt(shortCode, attemptId);
+      expect(await status()).toBe('TEACHER_REVIEWED');
+      expect(JSON.stringify(await getStudentAttemptData(shortCode))).toContain('İyi açıklama');
+    } finally {
+      await prisma.exam.deleteMany({ where: { teacherId } });
+      await prisma.user.delete({ where: { id: teacherId } });
+    }
   }, 30_000);
 });
 

@@ -231,20 +231,6 @@ export async function getExam(id: string) {
             misconceptions: true,
           },
         },
-        attempts: {
-          include: {
-            studentRoster: true,
-            responses: {
-              include: {
-                textResponse: true,
-                ocrResults: true,
-                transcriptions: true,
-                aiAnalyses: true,
-                teacherReviews: true,
-              },
-            },
-          },
-        },
       },
     });
 

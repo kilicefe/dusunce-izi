@@ -115,10 +115,21 @@ test('EduAnalytics360 · two questions survive reload, submission and teacher re
   await expect(student.getByText(/Başarıyla Tamamlandı/)).toBeVisible({ timeout: 15000 });
   await student.reload();
   await expect(student.getByText(/Başarıyla Tamamlandı/)).toBeVisible();
+  await page.goto('/dashboard/exams');
+  await card.getByRole('button', { name: 'Kapat' }).click();
+  await expect(card.getByRole('button', { name: 'Yayınla' })).toBeVisible();
+  await card.getByRole('link', { name: 'Yönet', exact: true }).click();
+  await student.goto(await page.locator('a[href^="/exam/"]').evaluate((a: HTMLAnchorElement) => a.href));
+  await student.getByPlaceholder('ör. 104').fill('912');
+  await student.getByLabel(/Kişisel öğrenci kodu/).fill(code);
+  await student.getByRole('button', { name: /Sınava Başla/ }).click();
+  await expect(student.getByText(/Başarıyla Tamamlandı/)).toBeVisible();
+  await expect(answer).toHaveCount(0);
   await student.close();
   await page.reload();
   await page.getByRole('link', { name: /AI İnceleme/ }).click();
   await expect(page.getByText(/Öğrenci Yanıtı: 1 \/ 2/)).toBeVisible();
+  await expect(page.getByText(/Analiz sırada/)).toBeVisible();
   for (const [n, text] of [[1, 'Birinci yanıt'], [2, 'İkinci yanıt']] as const) {
     await page.getByRole('button', { name: new RegExp('912.*Soru ' + n) }).click();
     await expect(page.getByText(text, { exact: true })).toBeVisible();

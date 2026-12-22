@@ -100,7 +100,7 @@ export async function previewAndImportCSV(classroomId: string, csvContent: strin
   // Parse header
   const headers = lines[0].map(h => h.toLowerCase().replaceAll('ı', 'i').replace(/\s+/g, '_'));
   
-  let numColIndex = headers.findIndex((h) => ['schoolnumber', 'okul_no', 'okul_numarasi', 'numara', 'no'].includes(h));
+  let numColIndex = headers.findIndex((h) => ['schoolnumber', 'okulno', 'okul_no', 'okul_numarasi', 'numara', 'no'].includes(h));
   let firstNameColIndex = headers.findIndex((h) => ['firstname', 'ad', 'isim'].includes(h));
   let lastNameColIndex = headers.findIndex((h) => ['lastname', 'soyad', 'soyisim'].includes(h));
 
