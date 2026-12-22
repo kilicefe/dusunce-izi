@@ -1,11 +1,15 @@
-import { requireAdmin } from '@/lib/auth';
+import { redirect } from 'next/navigation';
+import { TeacherShell } from '@/components/teacher/TeacherShell';
+import { getCurrentUser } from '@/lib/auth';
 import prisma from '@/lib/prisma';
 import { ShieldCheck, Users, FileText, Database, Activity } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 
 export default async function AdminDashboardPage() {
-  const admin = await requireAdmin();
+  const admin = await getCurrentUser();
+  if (!admin) redirect('/sign-in');
+  if (admin.role !== 'ADMIN') redirect('/dashboard');
 
   // Load system metrics from real database
   const totalUsers = await prisma.user.count();
@@ -18,7 +22,7 @@ export default async function AdminDashboardPage() {
   });
 
   return (
-    <div className="space-y-6">
+    <TeacherShell><div className="space-y-6">
       <div className="bg-slate-900 text-white p-6 rounded-2xl shadow-sm flex items-center justify-between">
         <div>
           <div className="flex items-center gap-2 mb-1">
@@ -114,6 +118,6 @@ export default async function AdminDashboardPage() {
           </div>
         )}
       </div>
-    </div>
+    </div></TeacherShell>
   );
 }

@@ -14,7 +14,11 @@ export default function NewClassroomForm() {
   const [name, setName] = useState('');
   const [grade, setGrade] = useState('8');
   const [branch, setBranch] = useState('A');
-  const [academicYear, setAcademicYear] = useState('2025-2026');
+  const [academicYear, setAcademicYear] = useState(() => {
+    const date = new Date();
+    const first = date.getFullYear() - (date.getMonth() < 8 ? 1 : 0);
+    return first + '-' + (first + 1);
+  });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,7 +118,7 @@ export default function NewClassroomForm() {
               required
               value={academicYear}
               onChange={(e) => setAcademicYear(e.target.value)}
-              placeholder="2025-2026"
+              placeholder="YYYY-YYYY"
               className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
             />
           </div>

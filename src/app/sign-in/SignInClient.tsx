@@ -48,7 +48,7 @@ export default function SignInClient({ googleAuthConfigured, testAuthEnabled }: 
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-indigo-600 shadow-xl shadow-indigo-500/20">
             <School className="h-8 w-8" aria-hidden="true" />
           </div>
-          <h1 className="text-3xl font-extrabold tracking-tight">DÜŞÜNCE İZİ</h1>
+          <h1 className="text-3xl font-extrabold tracking-tight">EduAnalytics360</h1>
           <p className="mt-2 text-sm text-slate-400">Öğretmen ve yönetici giriş portalı</p>
         </div>
 
@@ -62,10 +62,16 @@ export default function SignInClient({ googleAuthConfigured, testAuthEnabled }: 
           {googleAuthConfigured ? (
             <button
               type="button"
-              onClick={() => signIn('google', { callbackUrl: '/dashboard' })}
+              disabled={loading}
+              onClick={async () => {
+                setLoading(true);
+                try { await signIn('google', { callbackUrl: '/dashboard' }); }
+                catch { setError('Google girişi başlatılamadı. Tekrar deneyin.'); }
+                finally { setLoading(false); }
+              }}
               className="w-full rounded-xl bg-white px-4 py-3 text-sm font-semibold text-slate-900 transition hover:bg-slate-100"
             >
-              Google ile giriş yap
+              {loading ? 'Google açılıyor…' : 'Google ile giriş yap'}
             </button>
           ) : null}
 

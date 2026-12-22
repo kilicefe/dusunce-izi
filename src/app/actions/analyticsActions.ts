@@ -1,5 +1,6 @@
 'use server';
 
+import { sanitizeCsvField } from '@/lib/securityService';
 import prisma from '@/lib/prisma';
 import { requireTeacher } from '@/lib/auth';
 import {
@@ -57,7 +58,8 @@ export async function getExamAnalyticsData(examId: string) {
     const submittedAttempts = exam.attempts.filter(isAttemptCompletedForAnalytics);
 
     const levelCounts: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0 };
-    const misconceptionCounts: Record<string, { title: string; count: number }> = {};
+    const misconceptionCounts: Record<string, { title: string; count: number }> = Object.create(null);
+    const hotsCounts: Record<string, number> = { causalReasoning: 0, problemUnderstanding: 0 };
     const hotsScores: Record<string, number> = { causalReasoning: 0, problemUnderstanding: 0 };
     let totalReviewed = 0;
 
@@ -69,24 +71,28 @@ export async function getExamAnalyticsData(examId: string) {
 
         if (analysis) {
           totalReviewed++;
-          const score = analysis.conceptualUnderstanding?.overallLevel?.score ?? 2;
-          levelCounts[score] = (levelCounts[score] || 0) + 1;
+          const score = analysis.conceptualUnderstanding?.overallLevel?.score;
+          if (Number.isInteger(score) && score >= 0 && score <= 4) levelCounts[score]++;
 
           const miscs = analysis.conceptualUnderstanding?.misconceptions || [];
+          const counted = new Set<string>();
           for (const m of miscs) {
+            if (counted.has(m.code)) continue;
             if (m.status === 'CONFIRMED_BY_EVIDENCE' || m.status === 'POSSIBLE') {
               if (!misconceptionCounts[m.code]) {
                 misconceptionCounts[m.code] = { title: m.title || m.code, count: 0 };
               }
+              counted.add(m.code);
               misconceptionCounts[m.code].count++;
             }
           }
 
-          if (analysis.higherOrderThinking?.causalReasoning?.score) {
-            hotsScores.causalReasoning += analysis.higherOrderThinking.causalReasoning.score;
-          }
-          if (analysis.higherOrderThinking?.problemUnderstanding?.score) {
-            hotsScores.problemUnderstanding += analysis.higherOrderThinking.problemUnderstanding.score;
+          for (const skill of Object.keys(hotsScores)) {
+            const dimension = analysis.higherOrderThinking?.[skill];
+            if (dimension?.targeted && Number.isFinite(dimension.score)) {
+              hotsScores[skill] += dimension.score;
+              hotsCounts[skill]++;
+            }
           }
         }
       }
@@ -106,8 +112,8 @@ export async function getExamAnalyticsData(examId: string) {
         count: val.count,
       })),
       hotsAverage: {
-        causalReasoning: totalReviewed > 0 ? (hotsScores.causalReasoning / totalReviewed).toFixed(2) : '0.0',
-        problemUnderstanding: totalReviewed > 0 ? (hotsScores.problemUnderstanding / totalReviewed).toFixed(2) : '0.0',
+        causalReasoning: hotsCounts.causalReasoning ? (hotsScores.causalReasoning / hotsCounts.causalReasoning).toFixed(2) : '—',
+        problemUnderstanding: hotsCounts.problemUnderstanding ? (hotsScores.problemUnderstanding / hotsCounts.problemUnderstanding).toFixed(2) : '—',
       },
       studentScores: submittedAttempts.map((att) => ({
         id: att.id,
@@ -172,12 +178,13 @@ export async function exportExamCsvData(examId: string) {
     let csv = 'Okul Numarası,Adı Soyadı,Sınav Durumu,Kavramsal Düzey (0-4),Tespit Edilen Kavram Yanılgıları\n';
 
     for (const attempt of exam.attempts) {
-      const studentName = `"${attempt.studentRoster.firstName} ${attempt.studentRoster.lastName}"`;
+      const studentName = `${attempt.studentRoster.firstName} ${attempt.studentRoster.lastName}`;
       const summary = summarizeApprovedResponsesForCsv(attempt.responses);
       const score = summary.averageScore;
       const miscs = summary.misconceptionCodes.join(';');
 
-      csv += `${attempt.studentRoster.schoolNumber},${studentName},${attempt.status},${score},"${miscs}"\n`;
+      csv += [attempt.studentRoster.schoolNumber, studentName, attempt.status, score, miscs]
+        .map(value => '"' + sanitizeCsvField(value).replaceAll('"', '""') + '"').join(',') + '\n';
     }
 
     return csv;

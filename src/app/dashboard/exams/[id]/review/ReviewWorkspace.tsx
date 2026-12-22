@@ -29,8 +29,8 @@ export function ReviewWorkspace({
   const [responses, setResponses] = useState(initialResponses);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [feedbackText, setFeedbackText] = useState('');
-  const [editedScore, setEditedScore] = useState<number | null>(null);
+  const [feedbackText, setFeedbackText] = useState<string>(initialResponses[0]?.teacherReviews?.[0]?.feedbackText ?? '');
+  const [editedScore, setEditedScore] = useState<number | null>(initialResponses[0]?.teacherReviews?.[0]?.editedJson?.conceptualUnderstanding?.overallLevel?.score ?? null);
 
   const currentResp = responses[selectedIndex];
   const aiAnalysis = currentResp?.aiAnalyses?.[0]?.analysisJson;
@@ -54,7 +54,7 @@ export function ReviewWorkspace({
         };
       }
 
-      await submitTeacherReview({
+      const saved = await submitTeacherReview({
         studentResponseId: currentResp.id,
         aiAnalysisId: currentResp.aiAnalyses?.[0]?.id || 'ai-1',
         approved,
@@ -62,16 +62,8 @@ export function ReviewWorkspace({
         feedbackText,
       });
 
-      // Update local state
-      const updated = [...responses];
-      updated[selectedIndex].teacherReviews = [
-        {
-          status: approved ? 'APPROVED' : 'APPROVED_WITH_CHANGES',
-          approved,
-          feedbackText,
-        },
-      ];
-      setResponses(updated);
+      setResponses(prev => prev.map(row => row.id === currentResp.id
+        ? { ...row, teacherReviews: [saved] } : row));
       alert('Değerlendirme kaydedildi.');
     } catch (err: any) {
       alert(err.message || 'Hata oluştu');
@@ -126,14 +118,14 @@ export function ReviewWorkspace({
             </h3>
             {responses.map((resp, idx) => {
               const student = resp.attempt?.studentRoster;
-              const isApproved = resp.teacherReviews?.[0]?.approved;
+              const isApproved = ['APPROVED', 'APPROVED_WITH_CHANGES'].includes(resp.teacherReviews?.[0]?.status);
               return (
                 <button
                   key={resp.id}
                   onClick={() => {
                     setSelectedIndex(idx);
-                    setEditedScore(null);
-                    setFeedbackText('');
+                    setEditedScore(resp.teacherReviews?.[0]?.editedJson?.conceptualUnderstanding?.overallLevel?.score ?? null);
+                    setFeedbackText(resp.teacherReviews?.[0]?.feedbackText ?? '');
                   }}
                   className={`w-full text-left p-3 rounded-xl text-xs transition flex items-center justify-between ${
                     selectedIndex === idx
@@ -145,7 +137,7 @@ export function ReviewWorkspace({
                     <span className="block font-semibold">
                       {student?.firstName} {student?.lastName}
                     </span>
-                    <span className="text-[11px] text-slate-400">No: {student?.schoolNumber}</span>
+                    <span className="text-[11px] text-slate-400">No: {student?.schoolNumber} · {resp.question?.title} · {isApproved ? 'Onaylandı' : 'Bekliyor'}</span>
                   </div>
                   {isApproved !== undefined && (
                     <span
@@ -192,6 +184,11 @@ export function ReviewWorkspace({
                   </div>
                 )}
 
+                {currentResp.images?.map((url: string | null, i: number) => url
+                  ? <img key={i} src={url} alt={'Öğrenci görseli ' + (i + 1)} className="w-full rounded-xl" />
+                  : <p key={i}>Görsel açılamadı. Sayfayı yenileyin.</p>)}
+                {currentResp.audio && <audio controls preload="none" className="w-full" src={currentResp.audio} />}
+                {currentResp.audio === null && <p>Ses kaydı açılamadı. Sayfayı yenileyin.</p>}
                 {/* OCR Handwriting Extracted Text */}
                 {currentResp.ocrResults?.[0] && (
                   <div className="p-3 bg-amber-50/60 rounded-xl border border-amber-200">
@@ -225,7 +222,7 @@ export function ReviewWorkspace({
                   <Sparkles className="w-4 h-4 text-indigo-600" /> Yapay Zeka Pedagojik Değerlendirme Çıktısı
                 </h3>
                 <span className="text-xs text-slate-500 font-semibold">
-                  Model: {currentResp.aiAnalyses?.[0]?.modelName || 'Gemini 3.6 Flash'}
+                  Model: {currentResp.aiAnalyses?.[0]?.modelName || '—'}
                 </span>
               </div>
 
@@ -239,10 +236,10 @@ export function ReviewWorkspace({
                       </span>
                       <div className="flex items-center gap-2 mt-1">
                         <span className="text-2xl font-black text-slate-900">
-                          Puan: {editedScore !== null ? editedScore : aiAnalysis.conceptualUnderstanding?.overallLevel?.score ?? 3} / 4
+                          Puan: {editedScore !== null ? editedScore : aiAnalysis.conceptualUnderstanding?.overallLevel?.score ?? '—'} / 4
                         </span>
                         <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800">
-                          Güven Oranı: %{Math.round((aiAnalysis.analysisConfidence || 0.88) * 100)}
+                          Güven Oranı: %{Math.round((aiAnalysis.analysisConfidence ?? 0) * 100)}
                         </span>
                       </div>
                       <p className="text-slate-600 mt-1">
@@ -296,7 +293,7 @@ export function ReviewWorkspace({
                       <label className="block font-semibold text-slate-700 mb-1">
                         Öğrenciye İletilecek Öğretmen Geri Bildirimi
                       </label>
-                      <textarea
+                      <textarea aria-label="Öğretmen geri bildirimi"
                         rows={2}
                         placeholder={aiAnalysis.recommendedTeacherFeedback?.strength || 'Geri bildirim yazınız...'}
                         value={feedbackText}
@@ -305,7 +302,7 @@ export function ReviewWorkspace({
                       />
                     </div>
 
-                    <div className="flex justify-end gap-2">
+                    <div className="flex flex-wrap justify-end gap-2">
                       <button
                         type="button"
                         onClick={() => handleApprove(false)}
@@ -317,8 +314,8 @@ export function ReviewWorkspace({
                       <button
                         type="button"
                         onClick={() => handleApprove(true)}
-                        disabled={isSubmitting}
-                        className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold transition flex items-center gap-1.5"
+                        disabled={isSubmitting || editedScore !== null}
+                        className="disabled:opacity-50 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold transition flex items-center gap-1.5"
                       >
                         <Check className="w-3.5 h-3.5" /> Yapay Zeka Analizini Onayla
                       </button>

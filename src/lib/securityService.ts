@@ -51,7 +51,7 @@ export function resetRateLimitStore(): void {
 export function sanitizeCsvField(field: string | number | boolean | null | undefined): string {
   if (field === null || field === undefined) return '';
   const str = String(field);
-  if (/^[=+\-@\t\r]/.test(str)) {
+  if (/^(?:[\t\r\n]|\s*[=+\-@])/.test(str)) {
     return `'${str}`;
   }
   return str;

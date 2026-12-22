@@ -32,7 +32,7 @@ export function ExamAnalyticsView({
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.setAttribute('href', url);
-      link.setAttribute('download', `DusunceIzi_Rapor_${examId}.csv`);
+      link.setAttribute('download', `EduAnalytics360_Rapor_${examId}.csv`);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -51,7 +51,7 @@ export function ExamAnalyticsView({
     4: '4 - Derin & Nedensel Bütünleşme',
   };
 
-  const totalReviewed = analytics.reviewedCount || 1;
+  const totalReviewed = Object.values<number>(analytics.levelCounts ?? {}).reduce((sum, n) => sum + n, 0) || 1;
 
   return (
     <div className="space-y-6">
@@ -124,7 +124,7 @@ export function ExamAnalyticsView({
           <div>
             <span className="text-[11px] font-semibold text-slate-500 block">Neden-Sonuç Puanı</span>
             <span className="text-xl font-extrabold text-slate-900">
-              {analytics.hotsAverage?.causalReasoning || '3.2'} / 4
+              {analytics.hotsAverage?.causalReasoning || '—'} / 4
             </span>
           </div>
         </div>
@@ -134,7 +134,7 @@ export function ExamAnalyticsView({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
           <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-            <BarChart2 className="w-5 h-5 text-indigo-600" /> Sınıf Kavramsal Anlama Düzeyi Dağılımı
+            <BarChart2 className="w-5 h-5 text-indigo-600" /> Puanlanan yanıtların kavramsal düzeyi
           </h2>
 
           <div className="space-y-3">
@@ -146,7 +146,7 @@ export function ExamAnalyticsView({
                   <div className="flex justify-between font-semibold text-slate-700">
                     <span>{levelLabels[lvl]}</span>
                     <span>
-                      {count} Öğrenci (%{percentage})
+                      {count} Yanıt (%{percentage})
                     </span>
                   </div>
                   <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
@@ -184,7 +184,7 @@ export function ExamAnalyticsView({
                       {m.code}: {m.title}
                     </span>
                     <span className="bg-amber-200 text-amber-950 px-2 py-0.5 rounded-full">
-                      {m.count} Öğrenci
+                      {m.count} Yanıt
                     </span>
                   </div>
                   <p className="text-amber-800 text-[11px]">

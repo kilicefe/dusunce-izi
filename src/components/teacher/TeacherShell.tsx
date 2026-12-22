@@ -16,14 +16,14 @@ export async function TeacherShell({ children }: { children: React.ReactNode }) 
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
           <Link
             href="/dashboard"
-            aria-label="Düşünce İzi ana sayfa"
+            aria-label="EduAnalytics360 ana sayfa"
             className="flex items-center gap-3 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           >
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-md shadow-indigo-600/30">
               <School aria-hidden="true" className="h-5 w-5" />
             </span>
             <span>
-              <span className="block text-lg font-extrabold leading-none tracking-tight text-white">DÜŞÜNCE İZİ</span>
+              <span className="block text-lg font-extrabold leading-none tracking-tight text-white">EduAnalytics360</span>
               <span className="text-[11px] text-slate-400">Pedagojik Analiz Platformu</span>
             </span>
           </Link>

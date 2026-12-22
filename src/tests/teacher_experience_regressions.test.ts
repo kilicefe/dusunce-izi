@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const prismaMock = vi.hoisted(() => ({
+  classroom: { findFirst: vi.fn() },
   exam: { findUnique: vi.fn(), create: vi.fn() },
   studentResponse: { findMany: vi.fn() },
 }));
@@ -41,7 +42,21 @@ describe('teacher experience regressions', () => {
     expect(statuses).not.toContain('IN_PROGRESS');
   });
 
+  it('rejects foreign and archived classrooms before writing', async () => {
+    prismaMock.classroom.findFirst.mockResolvedValueOnce(null);
+    await expect(createExam({
+      classroomId: 'foreign', title: 'Test', subject: 'Fen',
+      questions: [{ title: 'Soru', questionText: 'Neden?', maximumScore: 100,
+        allowedResponseModes: ['DIRECT_TEXT'], targetedSkills: [], expectedConcepts: [], misconceptions: [] }],
+    })).rejects.toThrow('FORBIDDEN');
+    expect(prismaMock.classroom.findFirst.mock.calls[0][0].where).toEqual({
+      id: 'foreign', teacherId: 'teacher-1', status: 'ACTIVE',
+    });
+    expect(prismaMock.exam.create).not.toHaveBeenCalled();
+  });
+
   it('returns classroom and card counters with a newly created exam', async () => {
+    prismaMock.classroom.findFirst.mockResolvedValue({ id: 'classroom-1' });
     prismaMock.exam.create.mockResolvedValue({
       id: 'exam-new',
       classroomId: 'classroom-1',

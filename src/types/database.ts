@@ -1,5 +1,5 @@
 /**
- * Core Database & Domain Type Definitions for DÜŞÜNCE İZİ System
+ * Core Database & Domain Type Definitions for EduAnalytics360 System
  */
 
 export enum Role {

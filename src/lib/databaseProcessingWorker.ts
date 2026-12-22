@@ -32,10 +32,6 @@ export async function processDurableResponseJob(job: ResponseProcessingJob): Pro
   });
   if (!response) throw new Error(`STUDENT_RESPONSE_NOT_FOUND: ${job.studentResponseId}`);
 
-  await prisma.examAttempt.update({
-    where: { id: response.attemptId },
-    data: { status: 'PROCESSING' },
-  });
 
   const imageDataUrls = await Promise.all(
     response.imageResponses.map((image) =>
@@ -231,10 +227,6 @@ export async function processDurableResponseJob(job: ResponseProcessingJob): Pro
           visualAnalysis: Boolean(visualResult),
         },
       },
-    });
-    await tx.examAttempt.update({
-      where: { id: response.attemptId },
-      data: { status: 'NEEDS_TEACHER_REVIEW' },
     });
   });
 }

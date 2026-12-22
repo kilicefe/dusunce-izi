@@ -1,5 +1,6 @@
 'use server';
 
+import { parseRosterCsv } from '@/lib/rosterCsv';
 import { z } from 'zod';
 import prisma from '@/lib/prisma';
 import { requireTeacher } from '@/lib/auth';
@@ -15,9 +16,9 @@ function revalidateRosterViews(classroomId: string) {
 
 const studentSchema = z.object({
   classroomId: z.string().min(1, 'Sınıf seçilmelidir'),
-  schoolNumber: z.string().min(1, 'Okul numarası zorunludur').trim(),
-  firstName: z.string().min(1, 'Ad zorunludur').trim(),
-  lastName: z.string().min(1, 'Soyad zorunludur').trim(),
+  schoolNumber: z.string().trim().min(1, 'Okul numarası zorunludur'),
+  firstName: z.string().trim().min(1, 'Ad zorunludur'),
+  lastName: z.string().trim().min(1, 'Soyad zorunludur'),
 });
 
 export async function addStudentToRoster(data: z.infer<typeof studentSchema>) {
@@ -91,23 +92,20 @@ export async function previewAndImportCSV(classroomId: string, csvContent: strin
     throw new Error('FORBIDDEN: Bu sınıfa öğrenci yükleme yetkiniz yok');
   }
 
-  const lines = csvContent.split(/\r?\n/).filter((line) => line.trim().length > 0);
+  const lines = parseRosterCsv(csvContent);
   if (lines.length < 2) {
     throw new Error('INVALID_CSV: CSV dosyası başlık ve en az bir veri satırı içermelidir');
   }
 
   // Parse header
-  const headers = lines[0].split(',').map((h) => h.trim().toLowerCase());
+  const headers = lines[0].map(h => h.toLowerCase().replaceAll('ı', 'i').replace(/\s+/g, '_'));
   
   let numColIndex = headers.findIndex((h) => ['schoolnumber', 'okul_no', 'okul_numarasi', 'numara', 'no'].includes(h));
   let firstNameColIndex = headers.findIndex((h) => ['firstname', 'ad', 'isim'].includes(h));
   let lastNameColIndex = headers.findIndex((h) => ['lastname', 'soyad', 'soyisim'].includes(h));
 
   if (numColIndex === -1 || firstNameColIndex === -1 || lastNameColIndex === -1) {
-    // Default column order fallback if header names don't match exactly
-    numColIndex = 0;
-    firstNameColIndex = 1;
-    lastNameColIndex = 2;
+    throw new Error('INVALID_CSV_HEADERS');
   }
 
   const existingRoster = await prisma.studentRoster.findMany({
@@ -121,19 +119,19 @@ export async function previewAndImportCSV(classroomId: string, csvContent: strin
   const validRowsToInsert: { schoolNumber: string; firstName: string; lastName: string }[] = [];
 
   for (let i = 1; i < lines.length; i++) {
-    const cols = lines[i].split(',').map((c) => c.trim());
+    const cols = lines[i];
     const schoolNumber = cols[numColIndex] || '';
     const firstName = cols[firstNameColIndex] || '';
     const lastName = cols[lastNameColIndex] || '';
 
-    if (!schoolNumber || !firstName || !lastName) {
+    if (cols.length !== headers.length || !schoolNumber || !firstName || !lastName) {
       rowsPreview.push({
         rowIndex: i,
         schoolNumber,
         firstName,
         lastName,
         valid: false,
-        error: 'Eksik alan (Okul No, Ad veya Soyad boş olamaz)',
+        error: 'Sütun sayısı veya zorunlu alanlar hatalı',
       });
       continue;
     }
