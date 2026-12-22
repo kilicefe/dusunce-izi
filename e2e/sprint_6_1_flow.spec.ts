@@ -112,9 +112,9 @@ test('EduAnalytics360 · two questions survive reload, submission and teacher re
   await answer.fill('İkinci yanıt');
   student.once('dialog', dialog => dialog.accept());
   await student.getByRole('button', { name: /Tamamla ve Gönder/ }).click();
-  await expect(student.getByText(/Başarıyla Tamamlandı/)).toBeVisible({ timeout: 15000 });
+  await expect(student.getByRole('heading', { name: /Başarıyla Tamamlandı/ })).toBeVisible({ timeout: 15000 });
   await student.reload();
-  await expect(student.getByText(/Başarıyla Tamamlandı/)).toBeVisible();
+  await expect(student.getByRole('heading', { name: /Başarıyla Tamamlandı/ })).toBeVisible();
   await page.goto('/dashboard/exams');
   await card.getByRole('button', { name: 'Kapat' }).click();
   await expect(card.getByRole('button', { name: 'Yayınla' })).toBeVisible();
@@ -123,7 +123,7 @@ test('EduAnalytics360 · two questions survive reload, submission and teacher re
   await student.getByPlaceholder('ör. 104').fill('912');
   await student.getByLabel(/Kişisel öğrenci kodu/).fill(code);
   await student.getByRole('button', { name: /Sınava Başla/ }).click();
-  await expect(student.getByText(/Başarıyla Tamamlandı/)).toBeVisible();
+  await expect(student.getByRole('heading', { name: /Başarıyla Tamamlandı/ })).toBeVisible();
   await expect(answer).toHaveCount(0);
   await student.close();
   await page.reload();
