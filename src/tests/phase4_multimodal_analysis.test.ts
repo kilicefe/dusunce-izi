@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   createQualitativeAnalysisResponseJsonSchema,
   parseAndValidateAIAnalysis,
@@ -214,12 +214,16 @@ describe('Phase 4 Multimodal Processing & AI Qualitative Analysis Tests', () => 
   });
 
   describe('Processing Pipeline & Teacher Review Queue', () => {
-    it('enqueues a response processing job idempotently', () => {
+    it('enqueues a response processing job idempotently', ({ onTestFinished }) => {
+      // This unit test only queues a synthetic ID. Don't run a worker after teardown.
+      vi.useFakeTimers({ toFake: ['setTimeout'] });
+      onTestFinished(() => { vi.useRealTimers(); });
       const job1 = enqueueResponseProcessing('resp-test-1');
       const job2 = enqueueResponseProcessing('resp-test-1');
 
       expect(job1.id).toBe(job2.id);
       expect(job1.idempotencyKey).toBe('prepare-resp-test-1-v1');
+      expect(vi.getTimerCount()).toBe(1);
 
       const allJobs = getAllProcessingJobs();
       expect(allJobs.length).toBe(1);
