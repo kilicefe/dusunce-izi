@@ -1,6 +1,8 @@
 'use server';
 
 import { cookies } from 'next/headers';
+import { after } from 'next/server';
+import { processTextJobs, usesTextReview } from '@/lib/databaseProcessingWorker';
 import { matchesStudentCode } from '@/lib/studentAccess';
 import { z } from 'zod';
 import prisma from '@/lib/prisma';
@@ -450,7 +452,7 @@ export async function submitStudentExamAttempt(shortCode: string, attemptId: str
     if (!attempt) throw new Error('NOT_FOUND');
     if (attempt.submittedAt) return { success: true };
 
-    await prisma.$transaction(async (tx) => {
+    const textIds = await prisma.$transaction(async (tx) => {
       const updated = await tx.examAttempt.updateMany({
         where: {
           id: attempt.id, attemptTokenHash: hashAttemptToken(attemptToken),
@@ -485,8 +487,16 @@ export async function submitStudentExamAttempt(shortCode: string, attemptId: str
           },
         });
       }
+      return answered.filter(r => !r.audioResponse && !r._count.imageResponses).map(r => r.id);
     });
 
+    if (usesTextReview() && textIds.length) {
+      after(async () => {
+        for (let i = 0; i < textIds.length; i += 3) {
+          await processTextJobs(textIds.slice(i, i + 3));
+        }
+      });
+    }
     revalidateTeacherExamViews(attempt.examId);
 
     return { success: true };

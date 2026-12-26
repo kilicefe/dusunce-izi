@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { TeacherLink as Link } from '@/components/teacher/TeacherLink';
 import {
   ArrowLeft,
@@ -17,7 +17,10 @@ import {
   MessageSquare,
   Award,
 } from 'lucide-react';
-import { submitTeacherReview, reanalyzeStudentResponse } from '@/app/actions/multimodalActions';
+import { submitTeacherReview, reanalyzeStudentResponse, refreshExamReviews } from '@/app/actions/multimodalActions';
+
+const isPending = (row: any) =>
+  ['RUNNING', 'QUEUED', 'RETRY_SCHEDULED'].includes(row?.ResponseProcessingJob?.[0]?.status);
 
 export function ReviewWorkspace({
   examId,
@@ -27,16 +30,42 @@ export function ReviewWorkspace({
   initialResponses: any[];
 }) {
   const [responses, setResponses] = useState(initialResponses);
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedId, setSelectedId] = useState(initialResponses[0]?.id);
+  const [refreshError, setRefreshError] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedbackText, setFeedbackText] = useState<string>(initialResponses[0]?.teacherReviews?.[0]?.feedbackText ?? '');
   const [editedScore, setEditedScore] = useState<number | null>(initialResponses[0]?.teacherReviews?.[0]?.editedJson?.conceptualUnderstanding?.overallLevel?.score ?? null);
 
+  const selectedIndex = Math.max(0, responses.findIndex(row => row.id === selectedId));
   const currentResp = responses[selectedIndex];
   const job = currentResp?.ResponseProcessingJob?.[0]?.status;
-  const pending = ['RUNNING', 'QUEUED', 'RETRY_SCHEDULED'].includes(job);
+  const pending = isPending(currentResp);
+  const waiting = responses.some(isPending);
+  useEffect(() => {
+    if (!waiting || isSubmitting) return;
+    let stopped = false;
+    let attempts = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const rows = await refreshExamReviews(examId);
+        if (stopped) return;
+        setResponses(rows);
+        if (!rows.some(isPending)) return;
+      } catch {
+        if (stopped) return;
+      }
+      if (++attempts >= 12) { setRefreshError(true); return; }
+      timer = setTimeout(refresh, Math.min(15000, 2000 * attempts));
+    };
+    setRefreshError(false);
+    timer = setTimeout(refresh, 300);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [examId, waiting, isSubmitting, refreshKey]);
   const aiAnalysis = job && job !== 'COMPLETED' ? null : currentResp?.aiAnalyses?.[0]?.analysisJson;
-  const existingReview = currentResp?.teacherReviews?.[0];
+  const local = aiAnalysis && currentResp.aiAnalyses[0].modelName === 'tr-concept-review-v1';
+  const concepts = aiAnalysis?.conceptualUnderstanding;
 
   const handleApprove = async (approved: boolean) => {
     if (!currentResp) return;
@@ -70,8 +99,10 @@ export function ReviewWorkspace({
     setIsSubmitting(true);
     try {
       await reanalyzeStudentResponse(currentResp.id);
+      setEditedScore(null);
+      setFeedbackText('');
       setResponses(prev => prev.map(row => row.id === currentResp.id
-        ? { ...row, ResponseProcessingJob: [{ status: 'QUEUED' }] } : row));
+        ? { ...row, teacherReviews: [], ResponseProcessingJob: [{ status: 'QUEUED' }] } : row));
     } catch (err: any) {
       alert(err.message || 'Yeniden analiz başlatılamadı');
     } finally {
@@ -117,7 +148,7 @@ export function ReviewWorkspace({
                 <button
                   key={resp.id}
                   onClick={() => {
-                    setSelectedIndex(idx);
+                    setSelectedId(resp.id);
                     setEditedScore(resp.teacherReviews?.[0]?.editedJson?.conceptualUnderstanding?.overallLevel?.score ?? null);
                     setFeedbackText(resp.teacherReviews?.[0]?.feedbackText ?? '');
                   }}
@@ -162,7 +193,8 @@ export function ReviewWorkspace({
                   disabled={isSubmitting || pending}
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg transition"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" /> Yeniden Analiz Et
+                  <RefreshCw className={`w-3.5 h-3.5 ${pending && !refreshError ? 'animate-spin' : ''}`} />
+                  {pending ? 'Analiz bekleniyor' : 'Yeniden Analiz Et'}
                 </button>
               </div>
 
@@ -213,31 +245,39 @@ export function ReviewWorkspace({
             <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-indigo-600" /> Yapay Zeka Pedagojik Değerlendirme Çıktısı
+                  <Sparkles className="w-4 h-4 text-indigo-600" /> {local ? 'Yazılı yanıt ön incelemesi' : 'Yanıt analizi'}
                 </h3>
                 <span className="text-xs text-slate-500 font-semibold">
-                  Model: {currentResp.aiAnalyses?.[0]?.modelName || '—'}
+                  {local ? 'Kavram eşleştirme' : aiAnalysis ? currentResp.aiAnalyses[0].modelName : ''}
                 </span>
               </div>
 
               {aiAnalysis ? (
                 <div className="space-y-4 text-xs">
+                  {local && (
+                    <div className="space-y-2 rounded-xl bg-indigo-50 p-4 text-sm text-indigo-950">
+                      <p className="font-semibold">{aiAnalysis.analysisSummary}</p>
+                      <p>Bu inceleme kelime ve ifade eşleşmelerine dayanır. Eşleşme, yanıtın doğru olduğunu göstermez. Puanı siz belirleyin.</p>
+                      <p><strong>Soru</strong> · {currentResp.question.questionText}</p>
+                      {currentResp.question.teacherRubric && <p><strong>Puanlama ölçütü</strong> · {currentResp.question.teacherRubric}</p>}
+                    </div>
+                  )}
                   {/* Conceptual Level Score & Badge */}
                   <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                     <div>
                       <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
-                        Kavramsal Anlama Düzeyi (0 - 4)
+                        {local ? 'Öğretmen puanı' : 'Kavramsal Anlama Düzeyi (0 - 4)'}
                       </span>
                       <div className="flex items-center gap-2 mt-1">
                         <span className="text-2xl font-black text-slate-900">
                           Puan: {editedScore !== null ? editedScore : aiAnalysis.conceptualUnderstanding?.overallLevel?.score ?? '—'} / 4
                         </span>
-                        <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800">
+                        {!local && <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800">
                           Güven Oranı: %{Math.round((aiAnalysis.analysisConfidence ?? 0) * 100)}
-                        </span>
+                        </span>}
                       </div>
                       <p className="text-slate-600 mt-1">
-                        {aiAnalysis.conceptualUnderstanding?.overallLevel?.explanation || aiAnalysis.analysisSummary}
+                        {local ? 'Kaydetmek için 0 ile 4 arasında bir puan seçin.' : concepts?.overallLevel?.explanation || aiAnalysis.analysisSummary}
                       </p>
                     </div>
 
@@ -263,8 +303,9 @@ export function ReviewWorkspace({
                   {/* Evidence & Misconception Breakdown */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-100 text-emerald-900 space-y-2">
-                      <span className="font-bold text-emerald-800 block">Doğru İfade Edilen Kavramlar:</span>
-                      {(aiAnalysis.conceptualUnderstanding?.correctIdeas || []).map((idea: any, idx: number) => (
+                      <span className="font-bold text-emerald-800 block">{local ? 'Yanıtta geçen kavramlar' : 'Doğru ifade edilen kavramlar'}</span>
+                      {local && !concepts.partiallyCorrectIdeas.length && <p>Doğrudan eşleşme bulunamadı.</p>}
+                      {((local ? concepts.partiallyCorrectIdeas : concepts?.correctIdeas) || []).map((idea: any, idx: number) => (
                         <div key={idx} className="text-xs">
                           • <span className="font-semibold">{idea.idea}:</span> "{idea.evidence}"
                         </div>
@@ -272,16 +313,21 @@ export function ReviewWorkspace({
                     </div>
 
                     <div className="p-4 rounded-xl bg-amber-50/50 border border-amber-100 text-amber-900 space-y-2">
-                      <span className="font-bold text-amber-800 block">Tespit Edilen Kavram Yanılgıları:</span>
+                      <span className="font-bold text-amber-800 block">{local ? 'Metinde eşleşmeyen kavramlar' : 'Kavram yanılgıları'}</span>
+                      {local && (concepts.missingExpectedConcepts.length
+                        ? concepts.missingExpectedConcepts.map((c: any) => <p key={c.concept}>• {c.concept}</p>)
+                        : <p>Listelenecek kavram yok.</p>)}
+                      {local && !!concepts.misconceptions.length && <p className="font-semibold">Kontrol edilmesi gereken ifadeler</p>}
                       {(aiAnalysis.conceptualUnderstanding?.misconceptions || []).map((m: any, idx: number) => (
                         <div key={idx} className="text-xs">
-                          • <span className="font-bold">{m.code}:</span> {m.explanation || m.title}
+                          • <span className="font-bold">{local ? m.evidence : m.code}</span> {m.explanation || m.title}
                         </div>
                       ))}
                     </div>
                   </div>
 
                   {/* Teacher Feedback & Approval Form */}
+                  {local && <p className="text-sm text-slate-700"><strong>Önerilen takip sorusu</strong> · {aiAnalysis.recommendedTeacherFeedback.promptingQuestion}</p>}
                   <div className="pt-3 border-t border-slate-100 space-y-3">
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
@@ -300,29 +346,30 @@ export function ReviewWorkspace({
                       <button
                         type="button"
                         onClick={() => handleApprove(false)}
-                        disabled={isSubmitting}
-                        className="px-4 py-2 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 font-semibold transition flex items-center gap-1.5"
+                        disabled={isSubmitting || (local && editedScore === null)}
+                        className="disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 font-semibold transition flex items-center gap-1.5"
                       >
-                        <Edit3 className="w-3.5 h-3.5" /> Düzeltmelerle Onayla
+                        <Edit3 className="w-3.5 h-3.5" /> {local ? 'Puanı ve geri bildirimi kaydet' : 'Düzeltmelerle Onayla'}
                       </button>
-                      <button
+                      {!local && <button
                         type="button"
                         onClick={() => handleApprove(true)}
                         disabled={isSubmitting || editedScore !== null}
                         className="disabled:opacity-50 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold transition flex items-center gap-1.5"
                       >
                         <Check className="w-3.5 h-3.5" /> Yapay Zeka Analizini Onayla
-                      </button>
+                      </button>}
                     </div>
                   </div>
                 </div>
               ) : (
                 <div className="text-sm text-slate-700" role="status">
-                  {job === 'FAILED' ? 'Analiz tamamlanamadı. Yeniden analiz etmeyi deneyin.'
+                  {refreshError && pending ? 'Yanıt kayıtlı. İnceleme henüz tamamlanmadı.'
+                    : job === 'FAILED' ? 'Analiz tamamlanamadı. Yeniden analiz etmeyi deneyin.'
                     : job === 'RETRY_SCHEDULED' ? 'Analiz tekrar denenecek.'
                     : pending ? 'Yanıt alındı. Analiz sırada veya işleniyor.' : 'Bu yanıt için henüz analiz yok.'}
                   <button className="ml-2 p-2 font-semibold text-indigo-700 underline" type="button"
-                    onClick={() => window.location.reload()}>Durumu yenile</button>
+                    onClick={() => pending ? setRefreshKey(k => k + 1) : window.location.reload()}>Durumu yenile</button>
                 </div>
               )}
             </div>

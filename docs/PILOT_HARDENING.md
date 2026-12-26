@@ -224,6 +224,33 @@ ORDER BY "status";
 
 ## Netlify üzerinde ayrı deneme yayını
 
+### Ücretsiz yazılı yanıt ön incelemesi
+
+Netlify derlemesinde `PILOT_TEXT_REVIEW` etkinleşir. Gemini anahtarı tanımlı
+değilken yalnız metin içeren yanıtlar için uygulama içinde kavram eşleştirmesi
+çalışır. Bu özellik için yeni anahtar, SQL geçişi veya harici zamanlayıcı gerekmez.
+Önce PostgreSQL testlerini çalıştırın. Sonra Netlify'de güncel dalı derleyin.
+Vercel ve mevcut Gemini iş akışını değiştirmeyin.
+
+1. Örnek bir öğrenciyle yazılı yanıtı kaydedin ve sınavı teslim edin.
+   Kuyruğa ekleme aynı veritabanı işlemi içinde yapılır. Teslimden sonra
+   Next.js `after` yalnız bu teslimin metin yanıtlarını işler.
+2. Öğretmen inceleme ekranında bekleyen yanıtlar varsa yetki denetimli
+   sunucu eylemi aynı sınavın hazır işlerini üçerli gruplar halinde işler.
+   Bu yol eski kayıtları da kapsar. Sayfa arka arkaya en fazla 12 kez
+   kontrol eder. Zaman aşımında durumu yenileyin. Süresi dolmamış iş kilidi
+   varken ikinci bir işlem başlamaz. Sayfanın açılmadığı durumlarda kesintiye
+   uğrayan işler için kesintisiz çalışan bir zamanlayıcı garantisi yoktur.
+3. Sonuçta `tr-concept-review-v1`, boş puan ve öğretmen onayı beklendiğini
+   kontrol edin. Kavramlar ve kanıt cümleleri dilsel ipuçlarıdır. Eş anlamlı
+   sözcükler, olumsuzlama ve farklı anlatımlar hatalı eşleşebilir. Öğretmen
+   puanı seçmeden kayıt onaylanmaz. Eşleşmeler başarı veya yanılgı sayılmaz.
+4. Görsel ve sesli yanıtlar için ayrı depolama, model ve çalışan gerekir.
+   Gemini'ye geçerken bu hizmetleri birlikte yapılandırın. Geri dönüşte
+   dağıtımı önceki sürüme alın ve kuyruğu silmeyin.
+
+### İlk kurulum
+
 Bu bölüm kurulum tarifidir. Yayını doğrulamak için aşağıdaki kabul kontrollerini tamamlayın.
 
 1. Yeni bir Netlify sitesinde `kilicefe/dusunce-izi` deposunun incelenmiş dalını seçin. Eski `eduanalytics360-app` sitesinin deposu farklıdır. Next.js runtime, `npm run build` ve `.next` kullanın. Derleme sırasında veritabanını değiştirmeyin.

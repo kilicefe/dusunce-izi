@@ -1,6 +1,8 @@
 'use server';
 
 import { refreshProgress } from '@/lib/attemptProgress';
+import { processTextJobs, usesTextReview } from '@/lib/databaseProcessingWorker';
+import { TEXT_REVIEW_MODEL } from '@/lib/textReview';
 import { z } from 'zod';
 import { QualitativeAnalysisSchema } from '@/lib/zodSchemas';
 import { createSignedMediaUrl } from '@/lib/mediaStorage';
@@ -33,6 +35,35 @@ function revalidateReviewViews(examId: string) {
   revalidatePath(`/dashboard/exams/${examId}`);
   revalidatePath(`/dashboard/exams/${examId}/review`);
   revalidatePath(`/dashboard/exams/${examId}/analytics`);
+}
+
+// A POST from the review workspace can recover jobs left behind by a stopped
+// function. Never accept response IDs or a teacher identity from the browser.
+export async function refreshExamReviews(examId: string) {
+  const teacher = await requireTeacher();
+  z.string().min(1).parse(examId);
+  if (isDbAvailable() && usesTextReview()) {
+    const now = new Date();
+    const pending = await prisma.responseProcessingJob.findMany({
+      where: {
+        OR: [
+          { status: 'QUEUED', scheduledAt: { lte: now } },
+          { status: 'RETRY_SCHEDULED', nextRetryAt: { lte: now } },
+          { status: 'RUNNING', leaseExpiresAt: { lte: now } },
+        ],
+        studentResponse: {
+          textResponse: { isNot: null }, imageResponses: { none: {} }, audioResponse: null,
+          attempt: {
+            examId, submittedAt: { not: null }, status: { in: reviewableAttemptStatuses },
+            exam: { deletedAt: null, ...(teacher.role === 'ADMIN' ? {} : { teacherId: teacher.id }) },
+          },
+        },
+      },
+      orderBy: { createdAt: 'asc' }, take: 3, select: { studentResponseId: true },
+    });
+    await processTextJobs(pending.map(row => row.studentResponseId));
+  }
+  return getExamReviewList(examId);
 }
 
 export async function getExamReviewList(examId: string) {
@@ -136,7 +167,7 @@ export async function submitTeacherReview(payload: {
         select: {
           attempt: { select: { submittedAt: true, status: true, exam: { select: { id: true, teacherId: true } } } },
           ResponseProcessingJob: { orderBy: { createdAt: 'desc' }, take: 1, select: { status: true } },
-          aiAnalyses: { orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, analysisJson: true } },
+          aiAnalyses: { orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, analysisJson: true, modelName: true } },
         },
       });
       const analysis = response?.aiAnalyses[0];
@@ -144,6 +175,9 @@ export async function submitTeacherReview(payload: {
           || (teacher.role !== 'ADMIN' && response.attempt.exam.teacherId !== teacher.id)
           || (response.ResponseProcessingJob?.length && response.ResponseProcessingJob[0].status !== 'COMPLETED')
           || !analysis || analysis.id !== decision.aiAnalysisId) throw new Error('FORBIDDEN');
+      if (analysis.modelName === TEXT_REVIEW_MODEL && !decision.editedJson) {
+        throw new Error('TEACHER_SCORE_REQUIRED');
+      }
       // Only the score is editable. Never trust client-supplied evidence or conclusions.
       const editedJson = decision.editedJson ? QualitativeAnalysisSchema.parse(analysis.analysisJson) : undefined;
       if (editedJson && decision.editedJson) {

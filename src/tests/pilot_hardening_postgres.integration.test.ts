@@ -12,7 +12,11 @@ import {
 
 import { processDurableResponseJob } from '../lib/databaseProcessingWorker';
 import { createStudentMediaUploadTarget, getStudentAttemptData, saveStudentResponse, submitStudentExamAttempt } from '../app/actions/studentExamActions';
-import { submitTeacherReview } from '../app/actions/multimodalActions';
+import { submitTeacherReview, refreshExamReviews, reanalyzeStudentResponse } from '../app/actions/multimodalActions';
+import { TEXT_REVIEW_MODEL } from '../lib/textReview';
+
+const postResponse = vi.hoisted(() => vi.fn());
+vi.mock('next/server', () => ({ after: postResponse }));
 
 const session = vi.hoisted(() => ({ token: '', teacher: '' }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -142,6 +146,55 @@ describe.runIf(databaseAvailable)('pilot hardening PostgreSQL integration', () =
     expect(completed.status).toBe('COMPLETED');
     expect(completed.workerId).toBeNull();
     expect(completed.leaseExpiresAt).toBeNull();
+  }, 30_000);
+
+  it('recovers a queued text submission only for its owner and makes reanalysis idempotent', async () => {
+    vi.stubEnv('PILOT_TEXT_REVIEW', 'true');
+    vi.stubEnv('GEMINI_API_KEY', undefined);
+    session.token = randomUUID();
+    const classroom = await prisma.classroom.create({ data: {
+      name: 'Text review', grade: '8', academicYear: '2026-2027',
+      teacher: { create: { email: 'text-' + suffix + '@example.test' } },
+      roster: { create: { schoolNumber: '1707', firstName: 'Test', lastName: 'Demo' } },
+    }, include: { roster: true } });
+    const shortCode = randomUUID().slice(0, 8);
+    try {
+      const exam = await prisma.exam.create({ data: {
+        teacherId: classroom.teacherId, classroomId: classroom.id, shortCode,
+        title: 'Text', subject: 'Fen', status: 'PUBLISHED',
+        questions: { create: { questionOrder: 1, title: 'Soru', questionText: 'Neden?',
+          allowedResponseModes: ['DIRECT_TEXT'], targetedSkills: [],
+          expectedConcepts: { create: { conceptName: 'Isı iletimi' } } } },
+        attempts: { create: { studentRosterId: classroom.roster[0].id,
+          attemptTokenHash: hashAttemptToken(session.token), status: 'IN_PROGRESS' } },
+      }, include: { questions: true, attempts: true } });
+      const attemptId = exam.attempts[0].id;
+      await saveStudentResponse({ shortCode, attemptId, questionId: exam.questions[0].id, typedText: 'Isı iletimi gerçekleşir.' });
+      await submitStudentExamAttempt(shortCode, attemptId);
+      expect(postResponse).toHaveBeenCalledTimes(1);
+      session.teacher = randomUUID();
+      await expect(refreshExamReviews(exam.id)).rejects.toThrow('FORBIDDEN');
+      const where = { studentResponse: { attemptId } };
+      expect((await prisma.responseProcessingJob.findFirstOrThrow({ where })).attemptCount).toBe(0);
+      session.teacher = classroom.teacherId;
+      const [row] = await refreshExamReviews(exam.id);
+      expect(row).toMatchObject({ ResponseProcessingJob: [{ status: 'COMPLETED' }] });
+      expect(row.aiAnalyses[0].modelName).toBe(TEXT_REVIEW_MODEL);
+      expect(row.teacherReviews[0].approved).toBe(false);
+      await postResponse.mock.calls[0][0]();
+      expect(await prisma.aIAnalysis.count({ where })).toBe(1);
+      const decision = { studentResponseId: row.id, aiAnalysisId: row.aiAnalyses[0].id, approved: true };
+      await expect(submitTeacherReview(decision)).rejects.toThrow('TEACHER_SCORE_REQUIRED');
+      await submitTeacherReview({ ...decision, editedJson: { conceptualUnderstanding: { overallLevel: { score: 3 } } } });
+      await reanalyzeStudentResponse(row.id);
+      await Promise.all([refreshExamReviews(exam.id), refreshExamReviews(exam.id)]);
+      expect(await prisma.aIAnalysis.count({ where })).toBe(2);
+      expect((await prisma.examAttempt.findUniqueOrThrow({ where: { id: attemptId } })).status).toBe('NEEDS_TEACHER_REVIEW');
+    } finally {
+      vi.unstubAllEnvs();
+      await prisma.exam.deleteMany({ where: { teacherId: classroom.teacherId } });
+      await prisma.user.delete({ where: { id: classroom.teacherId } });
+    }
   }, 30_000);
 
   it('persists private photo/audio, processes both questions and releases only teacher-approved feedback', async () => {

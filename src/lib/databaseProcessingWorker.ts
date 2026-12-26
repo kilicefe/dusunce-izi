@@ -7,6 +7,21 @@ import {
 } from './aiProvider';
 import { downloadStoredMediaAsDataUrl } from './mediaStorage';
 import prisma from './prisma';
+import { reviewText } from './textReview';
+import { drainProcessingQueue } from './durableProcessingQueue';
+import { randomUUID } from 'node:crypto';
+
+export function usesTextReview() {
+  return process.env.PILOT_TEXT_REVIEW === 'true' && !process.env.GEMINI_API_KEY;
+}
+
+export async function processTextJobs(responseIds: string[]) {
+  if (!usesTextReview() || !responseIds.length) return;
+  return drainProcessingQueue({
+    responseIds, workerId: 'text-' + randomUUID(), batchSize: Math.min(responseIds.length, 3),
+    handler: processDurableResponseJob,
+  });
+}
 
 export async function processDurableResponseJob(job: ResponseProcessingJob): Promise<void> {
   const alreadyProcessed = await prisma.multimodalResponseSnapshot.findUnique({
@@ -67,7 +82,8 @@ export async function processDurableResponseJob(job: ResponseProcessingJob): Pro
       })
     : null;
 
-  const aiResult = await analyzeQualitativeResponse({
+  const analyze = usesTextReview() ? reviewText : analyzeQualitativeResponse;
+  const aiResult = await analyze({
     studentResponseId: response.id,
     questionPrompt: response.question.questionText,
     teacherInstructions: response.question.teacherNotes || '',

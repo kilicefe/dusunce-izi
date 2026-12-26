@@ -61,8 +61,13 @@ export async function claimNextProcessingJob(
   leaseSeconds = positiveInteger(
     process.env.PROCESSING_JOB_LEASE_SECONDS,
     DEFAULT_LEASE_SECONDS
-  )
+  ),
+  responseIds?: string[]
 ): Promise<ResponseProcessingJob | null> {
+  if (responseIds?.length === 0) return null;
+  const scope = responseIds
+    ? Prisma.sql`AND "studentResponseId" IN (${Prisma.join(responseIds)})`
+    : Prisma.empty;
   const now = new Date();
   const leaseExpiresAt = new Date(now.getTime() + leaseSeconds * 1000);
 
@@ -78,6 +83,7 @@ export async function claimNextProcessingJob(
         "leaseExpiresAt" = NULL,
         "updatedAt" = CURRENT_TIMESTAMP
       WHERE "status"::text = 'RUNNING'
+        ${scope}
         AND "leaseExpiresAt" <= CURRENT_TIMESTAMP
         AND "attemptCount" >= "maximumAttempts"
       RETURNING "studentResponseId"
@@ -88,6 +94,7 @@ export async function claimNextProcessingJob(
       SELECT *
       FROM "ResponseProcessingJob"
       WHERE "attemptCount" < "maximumAttempts"
+        ${scope}
         AND (
           (
             "status"::text IN ('QUEUED', 'RETRY_SCHEDULED')
@@ -175,6 +182,7 @@ export async function failProcessingJob(
 export async function drainProcessingQueue(input: {
   workerId: string;
   batchSize?: number;
+  responseIds?: string[];
   handler: (job: ResponseProcessingJob) => Promise<void>;
 }): Promise<{ claimed: number; completed: number; failed: number }> {
   const batchSize = Math.min(Math.max(input.batchSize || 1, 1), MAX_BATCH_SIZE);
@@ -187,7 +195,7 @@ export async function drainProcessingQueue(input: {
   );
 
   for (let index = 0; index < batchSize; index += 1) {
-    const job = await claimNextProcessingJob(input.workerId);
+    const job = await claimNextProcessingJob(input.workerId, leaseSeconds, input.responseIds);
     if (!job) break;
     claimed += 1;
 
