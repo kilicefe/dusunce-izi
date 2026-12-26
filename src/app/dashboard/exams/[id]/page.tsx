@@ -1,6 +1,7 @@
+import { studentCode } from '@/lib/studentAccess';
 import { requireTeacher } from '@/lib/auth';
 import { getExam } from '@/app/actions/examActions';
-import Link from 'next/link';
+import { TeacherLink as Link } from '@/components/teacher/TeacherLink';
 import {
   ArrowLeft,
   Eye,
@@ -21,19 +22,19 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ id:
   return (
     <div className="space-y-6">
       {/* Navigation & Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap gap-3 items-center justify-between">
         <Link
           href="/dashboard/exams"
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800"
         >
           <ArrowLeft className="w-4 h-4" /> Tüm Sınavlara Dön
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             href={`/dashboard/exams/${exam.id}/review`}
             className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 text-xs font-semibold hover:bg-indigo-100 transition"
           >
-            <Eye className="w-4 h-4" /> AI İnceleme Arayüzü
+            <Eye className="w-4 h-4" /> Yanıtları incele
           </Link>
           <Link
             href={`/dashboard/exams/${exam.id}/analytics`}
@@ -56,7 +57,7 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ id:
                     : 'bg-amber-100 text-amber-800'
                 }`}
               >
-                {exam.status === 'PUBLISHED' ? '● EĞİTİME AÇIK / YAYINLANDI' : 'TASLAK'}
+                {exam.status === 'PUBLISHED' ? '● EĞİTİME AÇIK / YAYINLANDI' : exam.status === 'CLOSED' ? 'KAPALI' : exam.status === 'ARCHIVED' ? 'ARŞİVDE' : 'TASLAK'}
               </span>
               <span className="text-xs text-slate-500">
                 Oluşturulma: {new Date(exam.createdAt || Date.now()).toLocaleDateString('tr-TR')}
@@ -69,7 +70,7 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ id:
           </div>
 
           {/* Student Access Code Banner */}
-          <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-100 text-center sm:text-right shrink-0">
+          <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-100 text-center sm:text-right break-all max-w-full">
             <span className="text-[11px] font-semibold text-indigo-600 block uppercase tracking-wider">
               Öğrenci Sınav Giriş Kodu
             </span>
@@ -77,13 +78,25 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ id:
               {exam.shortCode}
             </span>
             <div className="text-[11px] text-indigo-700 mt-1">
-              Öğrenci Giriş Linki: <span className="font-mono underline">{studentLink}</span>
+              Öğrenci Giriş Linki: <a href={studentLink} target="_blank" rel="noreferrer" className="font-mono underline">{studentLink}</a>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Questions List Section */}
+      {(exam.status === 'PUBLISHED' || (exam.status === 'CLOSED' && exam.showFeedbackAfterApproval)) && (
+        <details className="rounded-2xl border border-slate-200 bg-white p-5">
+          <summary className="cursor-pointer font-bold text-indigo-800">Kişisel öğrenci kodları</summary>
+          <p className="my-3 text-sm text-slate-600">Her öğrenciye yalnız kendi kodunu özel olarak iletin. Listeyi sınıfa yansıtmayın. Yeni giriş önceki oturumu kapatır.</p>
+          {exam.classroom.roster.map((student: { id: string; schoolNumber: string; firstName: string; lastName: string }) => (
+            <div key={student.id} className="flex flex-wrap justify-between gap-2 border-t border-slate-100 py-3 text-sm">
+              <span>{student.schoolNumber} · {student.firstName} {student.lastName}</span>
+              <code className="select-all font-bold">{studentCode(exam.id, student.id)}</code>
+            </div>
+          ))}
+        </details>
+      )}
+
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-5 border-b border-slate-100 flex items-center justify-between">
           <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">

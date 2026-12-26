@@ -20,16 +20,26 @@ import { mediaUploadErrorMessage, uploadBlobToSignedUrl } from '@/lib/browserMed
 
 export function StudentExamPortal({
   initialAttempt,
-  token,
+  shortCode,
 }: {
   initialAttempt: any;
-  token: string;
+  shortCode: string;
 }) {
   type MediaItem = { storageValue: string; previewUrl: string };
   const [activeQuestionIdx, setActiveQuestionIdx] = useState(0);
   const [activeMode, setActiveMode] = useState<'text' | 'image' | 'audio'>('text');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isSubmitted, setIsSubmitted] = useState(initialAttempt.status === 'SUBMITTED');
+  const [isSubmitted, setIsSubmitted] = useState(Boolean(initialAttempt.submitted) || initialAttempt.status === 'SUBMITTED');
+
+  const [saving, setSaving] = useState(false);
+  const [requestingMic, setRequestingMic] = useState(false);
+  const [dirty, setDirty] = useState<Record<string, boolean>>({});
+  const [notice, setNotice] = useState('');
+  const draftKey = 'edu-text-v1:' + initialAttempt.id;
+  const markDirty = (id: string) => {
+    setDirty(prev => ({ ...prev, [id]: true }));
+    setNotice('');
+  };
 
   // Response state maps per question ID
   const questions = initialAttempt.exam?.questions || [];
@@ -44,6 +54,10 @@ export function StudentExamPortal({
   const [audioError, setAudioError] = useState('');
   const [mediaError, setMediaError] = useState('');
   const [mediaUploadCount, setMediaUploadCount] = useState(0);
+  const objectUrls = useRef(new Set<string>());
+  function releasePreview(url: string) {
+    if (objectUrls.current.delete(url)) URL.revokeObjectURL(url);
+  }
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaChunksRef = useRef<Blob[]>([]);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -75,14 +89,46 @@ export function StudentExamPortal({
       }
     }
 
+    try {
+      if (isSubmitted) sessionStorage.removeItem(draftKey);
+      else {
+        const drafts = JSON.parse(sessionStorage.getItem(draftKey) || '{}');
+        for (const { id } of questions) {
+          if (typeof drafts[id] === 'string' && drafts[id] !== (initialTyped[id] ?? '')) {
+            initialTyped[id] = drafts[id];
+            markDirty(id);
+          }
+        }
+      }
+    } catch { /* Storage may be disabled on shared devices. */ }
     setTypedTexts(initialTyped);
     setImageLists(initialImgs);
     setAudioUrls(initialAuds);
     setAudioDurations(initialAudioDurations);
-  }, [initialAttempt]);
+  }, [draftKey]);
+
+  const busy = saving || isSubmitting || mediaUploadCount > 0 || requestingMic;
+  const hasChanges = Object.values(dirty).some(Boolean);
+  useEffect(() => {
+    if (isSubmitted || (!hasChanges && !busy && !isRecording)) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isSubmitted, hasChanges, busy, isRecording]);
+
+  function draft(id: string, value?: string) {
+    try {
+      const data = JSON.parse(sessionStorage.getItem(draftKey) || '{}');
+      if (value === undefined) delete data[id];
+      else data[id] = value;
+      if (Object.keys(data).length) sessionStorage.setItem(draftKey, JSON.stringify(data));
+      else sessionStorage.removeItem(draftKey);
+    } catch { setNotice('Tarayıcı taslağı saklayamadı. Kaydet düğmesini kullanın.'); }
+  }
 
   useEffect(() => {
     return () => {
+      for (const url of objectUrls.current) releasePreview(url);
       if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
       const recorder = mediaRecorderRef.current;
       if (recorder && recorder.state !== 'inactive') recorder.stop();
@@ -100,7 +146,7 @@ export function StudentExamPortal({
     setMediaUploadCount((count) => count + 1);
     try {
       const result = await createStudentMediaUploadTarget({
-        attemptToken: token,
+        shortCode, attemptId: initialAttempt.id,
         questionId: input.questionId,
         kind: input.kind,
         mimeType: input.blob.type,
@@ -113,10 +159,9 @@ export function StudentExamPortal({
         blob: input.blob,
         fileName: input.fileName,
       });
-      return {
-        storageValue: result.target.storageReference,
-        previewUrl: URL.createObjectURL(input.blob),
-      };
+      const previewUrl = URL.createObjectURL(input.blob);
+      objectUrls.current.add(previewUrl);
+      return { storageValue: result.target.storageReference, previewUrl };
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
       const publicMessage = message && !message.startsWith('MEDIA_')
@@ -129,25 +174,27 @@ export function StudentExamPortal({
     }
   };
 
+  async function persist(id: string) {
+    await saveStudentResponse({
+      shortCode, attemptId: initialAttempt.id, questionId: id,
+      typedText: typedTexts[id] ?? '',
+      imageUrls: (imageLists[id] || []).map(item => item.storageValue),
+      audioUrl: audioUrls[id]?.storageValue || '',
+      audioDuration: audioDurations[id] || 0,
+    });
+    draft(id);
+    setDirty(prev => ({ ...prev, [id]: false }));
+  }
+
   const handleSaveCurrentResponse = async () => {
-    if (!currentQ) return;
-    if (mediaUploadCount > 0) {
-      setMediaError('Medya yüklemesi tamamlanmadan yanıt kaydedilemez.');
-      return;
-    }
+    if (!currentQ || busy || isRecording) return;
+    setSaving(true);
     try {
-      await saveStudentResponse({
-        attemptToken: token,
-        questionId: currentQ.id,
-        typedText: typedTexts[currentQ.id] || '',
-        imageUrls: (imageLists[currentQ.id] || []).map((item) => item.storageValue),
-        audioUrl: audioUrls[currentQ.id]?.storageValue || '',
-        audioDuration: audioDurations[currentQ.id] || 0,
-      });
-      alert('Yanıtınız kaydedildi.');
-    } catch (err: any) {
-      alert(err.message || 'Yanıt kaydedilemedi');
-    }
+      await persist(currentQ.id);
+      setNotice('Yanıt kaydedildi.');
+    } catch {
+      setNotice('Kaydedilemedi. Bağlantınızı ve sınavın açık olduğunu kontrol edip yeniden deneyin.');
+    } finally { setSaving(false); }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -167,6 +214,7 @@ export function StudentExamPortal({
         kind: 'image',
         questionId: currentQ.id,
       });
+      markDirty(currentQ.id);
       setImageLists((current) => ({
         ...current,
         [currentQ.id]: [...(current[currentQ.id] || []), uploaded],
@@ -191,7 +239,9 @@ export function StudentExamPortal({
     }
 
     try {
+      setRequestingMic(true);
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
       const mimeType = selectAudioRecordingMimeType((candidate) =>
         MediaRecorder.isTypeSupported(candidate)
       );
@@ -241,6 +291,8 @@ export function StudentExamPortal({
             kind: 'audio',
             questionId: recordedQuestionId,
           });
+          if (audioUrls[recordedQuestionId]) releasePreview(audioUrls[recordedQuestionId].previewUrl);
+          markDirty(recordedQuestionId);
           setAudioUrls((current) => ({
             ...current,
             [recordedQuestionId]: uploaded,
@@ -269,37 +321,33 @@ export function StudentExamPortal({
           ? 'Mikrofon izni verilmedi. Tarayıcı izinlerinden mikrofonu etkinleştiriniz.'
           : 'Mikrofona erişilemedi. Cihaz bağlantısını ve tarayıcı izinlerini kontrol ediniz.'
       );
-    }
+    } finally { setRequestingMic(false); }
   };
 
   const handleSubmitAttempt = async () => {
-    if (mediaUploadCount > 0) {
-      setMediaError('Medya yüklemesi tamamlanmadan sınav gönderilemez.');
+    if (busy || isRecording) return;
+    const empty = questions.filter(({ id }: { id: string }) =>
+      !typedTexts[id]?.trim() && !imageLists[id]?.length && !audioUrls[id]).length;
+    if (empty === questions.length) {
+      setNotice('Göndermek için en az bir soruyu yanıtlayın.');
       return;
     }
-    if (!confirm('Sınavı tamamlayıp göndermek istediğinize emin misiniz?')) return;
+    if (!confirm((empty ? empty + ' soru boş. ' : '') + 'Sınavı tamamlayıp göndermek istiyor musunuz?')) return;
     setIsSubmitting(true);
     try {
-      // Save current active response first
-      if (currentQ) {
-        await saveStudentResponse({
-          attemptToken: token,
-          questionId: currentQ.id,
-          typedText: typedTexts[currentQ.id] || '',
-          imageUrls: (imageLists[currentQ.id] || []).map((item) => item.storageValue),
-          audioUrl: audioUrls[currentQ.id]?.storageValue || '',
-          audioDuration: audioDurations[currentQ.id] || 0,
-        });
-      }
-
-      await submitStudentExamAttempt(token);
+      for (const { id } of questions) if (dirty[id]) await persist(id);
+      await submitStudentExamAttempt(shortCode, initialAttempt.id);
       setIsSubmitted(true);
-    } catch (err: any) {
-      alert(err.message || 'Gönderim esnasında hata oluştu.');
+    } catch {
+      setNotice('Teslim doğrulanamadı. Bağlantınızı kontrol edip yeniden deneyin. Bu sayfayı kapatmayın.');
     } finally {
       setIsSubmitting(false);
     }
   };
+
+  if (!isSubmitted && (initialAttempt.status !== 'IN_PROGRESS' || initialAttempt.exam.status !== 'PUBLISHED')) {
+    return <p role="status" className="p-8">Bu sınav yanıt kabul etmiyor. Öğretmeninize danışın.</p>;
+  }
 
   if (isSubmitted) {
     return (
@@ -310,9 +358,12 @@ export function StudentExamPortal({
           </div>
           <h1 className="text-xl font-bold text-slate-900">Sınavınız Başarıyla Tamamlandı!</h1>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Yanıtlarınız sisteme kaydedildi ve yapay zeka pedagojik analiz kuyruğuna alındı.
-            Öğretmeniniz değerlendirmeyi onayladığında sonuçlarınızı inceleyebilirsiniz.
+            Yanıtlarınız kaydedildi. Öğretmeninizin paylaştığı geri bildirimleri görmek için bu sayfayı yenileyin veya kişisel kodunuzla tekrar giriş yapın.
           </p>
+          {questions.map((question: { id: string; title: string }) => {
+            const note = initialAttempt.responses.find((r: { questionId: string }) => r.questionId === question.id)?.feedback;
+            return note ? <div className="rounded-xl bg-indigo-50 p-4 text-left" key={question.id}><strong>{question.title}</strong><p>{note}</p></div> : null;
+          })}
         </div>
       </div>
     );
@@ -334,7 +385,7 @@ export function StudentExamPortal({
 
         <button
           onClick={handleSubmitAttempt}
-          disabled={isSubmitting || mediaUploadCount > 0}
+          disabled={busy || isRecording}
           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs transition shadow-sm shrink-0"
         >
           <Send className="w-4 h-4" />
@@ -342,19 +393,21 @@ export function StudentExamPortal({
         </button>
       </div>
 
+      <p role="status" className="text-sm font-medium text-indigo-800">{notice || (hasChanges ? 'Kaydedilmemiş yanıtlarınız var. Gönderirken tümü kaydedilecek.' : '')}</p>
       {/* Question Selector Tabs */}
       <div className="flex gap-2 border-b border-slate-200 pb-2 overflow-x-auto">
         {questions.map((q: any, idx: number) => (
           <button
             key={q.id}
-            onClick={() => setActiveQuestionIdx(idx)}
+            disabled={busy || isRecording}
+            onClick={() => { setActiveQuestionIdx(idx); setNotice(''); setActiveMode('text'); }}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
               activeQuestionIdx === idx
                 ? 'bg-indigo-600 text-white shadow-sm'
                 : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
             }`}
           >
-            Soru {idx + 1}
+            Soru {idx + 1}{dirty[q.id] ? ' •' : ''}
           </button>
         ))}
       </div>
@@ -375,9 +428,9 @@ export function StudentExamPortal({
               Yanıtlama Yöntemi Seçiniz:
             </span>
 
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
-                onClick={() => setActiveMode('text')}
+                disabled={busy || isRecording} onClick={() => setActiveMode('text')}
                 className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition ${
                   activeMode === 'text'
                     ? 'bg-slate-900 text-white'
@@ -388,7 +441,7 @@ export function StudentExamPortal({
               </button>
 
               <button
-                onClick={() => setActiveMode('image')}
+                disabled={busy || isRecording} onClick={() => setActiveMode('image')}
                 className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition ${
                   activeMode === 'image'
                     ? 'bg-slate-900 text-white'
@@ -399,7 +452,7 @@ export function StudentExamPortal({
               </button>
 
               <button
-                onClick={() => setActiveMode('audio')}
+                disabled={busy || isRecording} onClick={() => setActiveMode('audio')}
                 className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition ${
                   activeMode === 'audio'
                     ? 'bg-slate-900 text-white'
@@ -429,9 +482,12 @@ export function StudentExamPortal({
                   rows={5}
                   placeholder="Cevabınızı buraya yazınız..."
                   value={typedTexts[currentQ.id] || ''}
-                  onChange={(e) =>
-                    setTypedTexts({ ...typedTexts, [currentQ.id]: e.target.value })
-                  }
+                  disabled={busy || isRecording}
+                  onChange={(e) => {
+                    setTypedTexts({ ...typedTexts, [currentQ.id]: e.target.value });
+                    draft(currentQ.id, e.target.value);
+                    markDirty(currentQ.id);
+                  }}
                   className="w-full p-3.5 border border-slate-200 rounded-xl text-xs leading-relaxed focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                 />
               </div>
@@ -446,8 +502,8 @@ export function StudentExamPortal({
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
                     onChange={handleFileUpload}
-                    disabled={mediaUploadCount > 0}
-                    className="text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
+                    disabled={busy}
+                    className="max-w-full text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
                   />
                 </div>
 
@@ -457,6 +513,14 @@ export function StudentExamPortal({
                       <div key={idx} className="w-20 h-20 rounded-lg overflow-hidden border border-slate-200 relative shrink-0">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src={image.previewUrl} alt={`Cevap görseli ${idx + 1}`} className="w-full h-full object-cover" />
+                        <button type="button" disabled={busy || isRecording} aria-label={`Görsel ${idx + 1} kaldır`}
+                          className="absolute right-0 top-0 h-8 w-8 rounded-bl-xl bg-slate-900 text-lg text-white"
+                          onClick={() => {
+                            releasePreview(image.previewUrl);
+                            setImageLists(prev => ({ ...prev, [currentQ.id]: prev[currentQ.id].filter(item => item !== image) }));
+                            markDirty(currentQ.id);
+                            setMediaError('');
+                          }}>×</button>
                       </div>
                     ))}
                   </div>
@@ -470,7 +534,7 @@ export function StudentExamPortal({
                 <button
                   type="button"
                   onClick={handleAudioRecording}
-                  disabled={mediaUploadCount > 0}
+                  disabled={busy}
                   className={`px-5 py-2.5 rounded-xl text-white font-bold transition inline-flex items-center gap-2 ${
                     isRecording ? 'bg-red-600 animate-pulse' : 'bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed'
                   }`}
@@ -500,8 +564,17 @@ export function StudentExamPortal({
 
                 {audioUrls[currentQ.id] && (
                   <div className="p-3 bg-white rounded-lg border border-slate-200 space-y-2 text-emerald-700 font-bold">
-                    <div>✓ Ses kaydı başarıyla eklendi ({audioDurations[currentQ.id] || 0} sn)</div>
+                    <div>✓ Ses kaydı eklendi ({audioDurations[currentQ.id] || 0} sn)</div>
                     <audio controls src={audioUrls[currentQ.id].previewUrl} className="w-full" />
+                    <button type="button" disabled={busy || isRecording} className="p-2 text-red-700" onClick={() => {
+                      releasePreview(audioUrls[currentQ.id].previewUrl);
+                      setAudioUrls(prev => {
+                        const next = { ...prev };
+                        delete next[currentQ.id];
+                        return next;
+                      });
+                      markDirty(currentQ.id);
+                    }}>Kaydı kaldır</button>
                   </div>
                 )}
               </div>
@@ -511,10 +584,10 @@ export function StudentExamPortal({
               <button
                 type="button"
                 onClick={handleSaveCurrentResponse}
-                disabled={mediaUploadCount > 0}
+                disabled={busy || isRecording}
                 className="px-4 py-2 rounded-xl bg-slate-900 text-white font-semibold text-xs hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition"
               >
-                {mediaUploadCount > 0 ? 'Medya Yükleniyor…' : 'Bu Sorunun Yanıtını Kaydet'}
+                {saving ? 'Kaydediliyor…' : mediaUploadCount > 0 ? 'Medya Yükleniyor…' : 'Bu Sorunun Yanıtını Kaydet'}
               </button>
             </div>
           </div>

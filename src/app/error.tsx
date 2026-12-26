@@ -18,7 +18,7 @@ export default function Error({
       <div className="max-w-md text-center space-y-4">
         <h2 className="text-xl font-bold text-red-400">Bir Hata Oluştu</h2>
         <p className="text-sm text-slate-400">
-          {error.message || 'Sistemde beklenmeyen bir hata meydana geldi.'}
+          Sayfa yüklenemedi. Bağlantınızı kontrol edip tekrar deneyin.
         </p>
         <div className="flex justify-center gap-3">
           <button

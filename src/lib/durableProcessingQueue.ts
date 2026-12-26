@@ -1,3 +1,4 @@
+import { refreshProgress } from './attemptProgress';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { JobType, Prisma, ResponseProcessingJob } from '@prisma/client';
 import prisma from './prisma';
@@ -60,13 +61,18 @@ export async function claimNextProcessingJob(
   leaseSeconds = positiveInteger(
     process.env.PROCESSING_JOB_LEASE_SECONDS,
     DEFAULT_LEASE_SECONDS
-  )
+  ),
+  responseIds?: string[]
 ): Promise<ResponseProcessingJob | null> {
+  if (responseIds?.length === 0) return null;
+  const scope = responseIds
+    ? Prisma.sql`AND "studentResponseId" IN (${Prisma.join(responseIds)})`
+    : Prisma.empty;
   const now = new Date();
   const leaseExpiresAt = new Date(now.getTime() + leaseSeconds * 1000);
 
   return prisma.$transaction(async (tx) => {
-    await tx.$executeRaw(Prisma.sql`
+    const expired = await tx.$queryRaw<{studentResponseId: string}[]>(Prisma.sql`
       UPDATE "ResponseProcessingJob"
       SET
         "status" = 'FAILED',
@@ -77,14 +83,18 @@ export async function claimNextProcessingJob(
         "leaseExpiresAt" = NULL,
         "updatedAt" = CURRENT_TIMESTAMP
       WHERE "status"::text = 'RUNNING'
+        ${scope}
         AND "leaseExpiresAt" <= CURRENT_TIMESTAMP
         AND "attemptCount" >= "maximumAttempts"
+      RETURNING "studentResponseId"
     `);
+    for (const row of expired) await refreshProgress(tx, row.studentResponseId);
 
     const candidates = await tx.$queryRaw<ResponseProcessingJob[]>(Prisma.sql`
       SELECT *
       FROM "ResponseProcessingJob"
       WHERE "attemptCount" < "maximumAttempts"
+        ${scope}
         AND (
           (
             "status"::text IN ('QUEUED', 'RETRY_SCHEDULED')
@@ -103,7 +113,7 @@ export async function claimNextProcessingJob(
     const candidate = candidates[0];
     if (!candidate) return null;
 
-    return tx.responseProcessingJob.update({
+    const claimed = await tx.responseProcessingJob.update({
       where: { id: candidate.id },
       data: {
         status: 'RUNNING',
@@ -115,6 +125,8 @@ export async function claimNextProcessingJob(
         attemptCount: { increment: 1 },
       },
     });
+    await refreshProgress(tx, claimed.studentResponseId);
+    return claimed;
   });
 }
 
@@ -134,18 +146,14 @@ export async function extendProcessingJobLease(
 }
 
 export async function completeProcessingJob(jobId: string, workerId: string): Promise<void> {
-  const result = await prisma.responseProcessingJob.updateMany({
-    where: { id: jobId, workerId, status: 'RUNNING' },
-    data: {
-      status: 'COMPLETED',
-      completedAt: new Date(),
-      leaseExpiresAt: null,
-      workerId: null,
-      lastErrorCode: null,
-      lastErrorMessage: null,
-    },
+  await prisma.$transaction(async tx => {
+    const job = await tx.responseProcessingJob.update({
+      where: { id: jobId, workerId, status: 'RUNNING' },
+      data: { status: 'COMPLETED', completedAt: new Date(), leaseExpiresAt: null,
+        workerId: null, lastErrorCode: null, lastErrorMessage: null },
+    });
+    await refreshProgress(tx, job.studentResponseId);
   });
-  if (result.count !== 1) throw new Error('PROCESSING_JOB_LEASE_LOST');
 }
 
 export async function failProcessingJob(
@@ -155,33 +163,26 @@ export async function failProcessingJob(
 ): Promise<void> {
   const exhausted = job.attemptCount >= job.maximumAttempts;
   const message = error instanceof Error ? error.message : String(error);
-  const result = await prisma.responseProcessingJob.updateMany({
-    where: { id: job.id, workerId, status: 'RUNNING' },
-    data: {
-      status: exhausted ? 'FAILED' : 'RETRY_SCHEDULED',
-      failedAt: exhausted ? new Date() : null,
-      nextRetryAt: exhausted
-        ? null
-        : new Date(Date.now() + computeRetryDelayMs(job.attemptCount)),
-      leaseExpiresAt: null,
-      workerId: null,
-      lastErrorCode: 'PROCESSING_ERROR',
-      lastErrorMessage: message.slice(0, 2_000),
-    },
-  });
-  if (result.count !== 1) throw new Error('PROCESSING_JOB_LEASE_LOST');
-
-  if (exhausted) {
-    await prisma.examAttempt.updateMany({
-      where: { responses: { some: { id: job.studentResponseId } } },
-      data: { status: 'FAILED' },
+  await prisma.$transaction(async tx => {
+    const result = await tx.responseProcessingJob.updateMany({
+      where: { id: job.id, workerId, status: 'RUNNING' },
+      data: {
+        status: exhausted ? 'FAILED' : 'RETRY_SCHEDULED',
+        failedAt: exhausted ? new Date() : null,
+        nextRetryAt: exhausted ? null : new Date(Date.now() + computeRetryDelayMs(job.attemptCount)),
+        leaseExpiresAt: null, workerId: null, lastErrorCode: 'PROCESSING_ERROR',
+        lastErrorMessage: message.slice(0, 2_000),
+      },
     });
-  }
+    if (!result.count) throw new Error('PROCESSING_JOB_LEASE_LOST');
+    await refreshProgress(tx, job.studentResponseId);
+  });
 }
 
 export async function drainProcessingQueue(input: {
   workerId: string;
   batchSize?: number;
+  responseIds?: string[];
   handler: (job: ResponseProcessingJob) => Promise<void>;
 }): Promise<{ claimed: number; completed: number; failed: number }> {
   const batchSize = Math.min(Math.max(input.batchSize || 1, 1), MAX_BATCH_SIZE);
@@ -194,7 +195,7 @@ export async function drainProcessingQueue(input: {
   );
 
   for (let index = 0; index < batchSize; index += 1) {
-    const job = await claimNextProcessingJob(input.workerId);
+    const job = await claimNextProcessingJob(input.workerId, leaseSeconds, input.responseIds);
     if (!job) break;
     claimed += 1;
 

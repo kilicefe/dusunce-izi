@@ -1,5 +1,6 @@
 'use server';
 
+import { randomInt } from 'node:crypto';
 import { z } from 'zod';
 import prisma from '@/lib/prisma';
 import { requireTeacher } from '@/lib/auth';
@@ -26,8 +27,8 @@ function revalidateExamViews(examId?: string) {
 }
 
 const questionSchema = z.object({
-  title: z.string().min(1, 'Soru başlığı zorunludur'),
-  questionText: z.string().min(1, 'Soru metni zorunludur'),
+  title: z.string().trim().min(1, 'Soru başlığı zorunludur'),
+  questionText: z.string().trim().min(1, 'Soru metni zorunludur'),
   teacherNotes: z.string().optional(),
   maximumScore: z.number().default(100),
   allowedResponseModes: z.array(z.string()).default(['DIRECT_TEXT', 'HANDWRITTEN_IMAGE', 'AUDIO_EXPLANATION']),
@@ -52,9 +53,9 @@ const questionSchema = z.object({
 });
 
 const createExamSchema = z.object({
-  classroomId: z.string().min(1, 'Sınıf seçimi zorunludur'),
-  title: z.string().min(1, 'Sınav başlığı zorunludur'),
-  subject: z.string().min(1, 'Ders adı zorunludur'),
+  classroomId: z.string().trim().min(1, 'Sınıf seçimi zorunludur'),
+  title: z.string().trim().min(1, 'Sınav başlığı zorunludur'),
+  subject: z.string().trim().min(1, 'Ders adı zorunludur'),
   unit: z.string().optional(),
   topic: z.string().optional(),
   description: z.string().optional(),
@@ -67,7 +68,7 @@ function generateShortCode(): string {
   const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
   let code = '';
   for (let i = 0; i < 6; i++) {
-    code += chars.charAt(Math.floor(Math.random() * chars.length));
+    code += chars.charAt(randomInt(chars.length));
   }
   return code;
 }
@@ -78,6 +79,11 @@ export async function createExam(formData: z.infer<typeof createExamSchema>) {
   const shortCode = generateShortCode();
 
   if (isDbAvailable()) {
+    const owned = await prisma.classroom.findFirst({
+      where: { id: validated.classroomId, teacherId: teacher.id, status: 'ACTIVE' },
+      select: { id: true },
+    });
+    if (!owned) throw new Error('FORBIDDEN: Yalnız kendi aktif sınıfınız için sınav oluşturabilirsiniz.');
     const exam = await prisma.exam.create({
       data: {
         teacherId: teacher.id,
@@ -225,25 +231,11 @@ export async function getExam(id: string) {
             misconceptions: true,
           },
         },
-        attempts: {
-          include: {
-            studentRoster: true,
-            responses: {
-              include: {
-                textResponse: true,
-                ocrResults: true,
-                transcriptions: true,
-                aiAnalyses: true,
-                teacherReviews: true,
-              },
-            },
-          },
-        },
       },
     });
 
     if (!exam) throw new Error('NOT_FOUND: Sınav bulunamadı');
-    if (teacher.role !== 'ADMIN' && exam.teacherId !== teacher.id) {
+    if (exam.classroom.teacherId !== exam.teacherId || (teacher.role !== 'ADMIN' && exam.teacherId !== teacher.id)) {
       throw new Error('FORBIDDEN: Bu sınava erişim yetkiniz yok');
     }
 

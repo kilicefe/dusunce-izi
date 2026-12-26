@@ -1,4 +1,15 @@
-# Pilot Hardening
+# EduAnalytics360 pilot hazırlığı
+
+## Bu sürüme geçiş
+
+- Uygulama adı değişti. Depo, veritabanı, mevcut alan adı ve Google OAuth dönüş adresleri korunuyor. Aşağıdaki tarihli doğrulamalar önceki sürüme aittir.
+- Mevcut üç migration uygulanmışsa bu sürüm yeni bir şema değişikliği gerektirmez. Açık sınav bitiminde geçiş planlayın. Öğrencilerin son yanıtlarını kaydetmelerini sağlayın. Eski token içeren bağlantılar oturum açmaz. Öğretmenler Yönet ekranından kişiye özel kodları ayrı ayrı dağıtmalıdır.
+- Her ortamda kalıcı, bağımsız bir AUTH_SECRET tanımlayın. Anahtar değişimi öğrenci kodlarını değiştirir. Sınav ve öğrenci kimliğinden türetilen 12 karakterli kod yeniden kullanılabilir. Tek öğrenciye özel kod iptali, giriş hız sınırı ve deneme takibi henüz yok.
+- Oturum çerezi HttpOnly, SameSite=Lax ve canlıda Secure niteliklidir. Yalnız ilgili sınav yolunda tarayıcıda 8 saat tutulur. Sunucuda bağımsız süre sonu uygulanmaz. Yeniden giriş anahtarı döndürür. Ortak cihazlarda özel pencere kullanın. Yazılı taslaklar sekmenin sessionStorage alanında tutulur.
+- Kapanan sınava sadece teslim etmiş öğrenci, geri bildirim paylaşımı açıksa sonuç okumak için girebilir. Arşivlenen sınavlara erişim kapanır. Geri bildirim onayını ve kaydetme kilidini iki ayrı öğrenciyle deneyin.
+- Otomatik kuyruk testi yalnız ayrı yerel PostgreSQL üzerinde çalıştırılmalıdır. CI veritabanı dusunce_izi_test olarak adlandırılır. Diğer yerel adlar için ISOLATED_QUEUE_TEST=true yalnız boş ve izole bir veritabanında kullanılabilir. Ortak kuyruğa veya canlı bağlantıya yönlendirilmiş bir tünelde çalıştırmayın.
+- Testte Supabase istemcisi ve model çıktıları simüle edilir. Önizlemede özel kova, ayrı servis anahtarı, model kotası ve zamanlanmış işleyici sağlandıktan sonra gerçek PNG ve ses kaydıyla yükleme, yeniden açma, işleme, öğretmen onayı, geri bildirim ve silme sürecini doğrulayın. Önizlemeye üretim anahtarlarını kopyalamayın.
+- Üretime geçmeden önce Google oturum açma ve kapatma, iki öğretmenin veri ayrımı ve hedef cihazlarda mikrofonu kontrol edin. Geri dönüşte token özetlerini ve özel medya referanslarını destekleyen bir sürüm kullanın. Gerekirse öğrenci girişlerini yeniden başlatın.
 
 Bu dal, gerçek pilot öncesi kimlik doğrulama, PostgreSQL doğrulaması, öğrenci medyası ve arka plan işleme güvenliğini kapsar.
 
@@ -16,7 +27,7 @@ Bu dal, gerçek pilot öncesi kimlik doğrulama, PostgreSQL doğrulaması, öğr
 
 ### Özel medya depolama
 
-- Legacy görsel ve ses data URL'leri veritabanına yazılmadan önce sunucu tarafında allow-list MIME ve boyut kontrollerinden geçer.
+- Öğrenci kaydetme akışı yalnız özel depolama referanslarını kabul eder. Eski Base64 kayıtları için ayrı taşıma komutunu kullanın.
 - Yeni öğrenci medyası, server action gövdesine Base64 olarak alınmaz. Sunucu attempt/response kapsamına bağlı kısa ömürlü bir signed-upload token üretir; tarayıcı dosyayı doğrudan private Supabase Storage kovasına gönderir. Böylece Next.js Server Action'ın varsayılan 1 MiB gövde sınırı aşılmaz.
 - Service-role/secret anahtarı yalnız sunucuda signed-upload token üretmek, yüklenen nesneyi doğrulamak ve yaşam döngüsünü yönetmek için kullanılır. Anahtar hiçbir `NEXT_PUBLIC_` değişkeninde veya istemci paketinde bulunmaz.
 - Veritabanı sadece `supabase://bucket/object-path` biçiminde opak referans tutar.
@@ -203,10 +214,47 @@ ORDER BY "status";
 - Dosya türü/boyut kontrolü vardır; malware taraması, içerik moderasyonu ve EXIF temizleme henüz yoktur. Pilot veri politikasına göre bunlar ayrıca değerlendirilmelidir.
 - Dependency release gate'i tamamlandı: Next.js 16.3.1, React 19.2.8, Auth.js beta.32 ve Playwright 1.62.1'e yükseltildi; `npm audit` sıfır bulgu ve production build başarıyla tamamlandı. Yeni major sürüm nedeniyle pilotta hata oranı ve Auth callback logları yakından izlenmelidir.
 - `VERCEL_ENV=production` veya Vercel dışı production build gerçek `AUTH_SECRET`, `GOOGLE_CLIENT_ID` ve `GOOGLE_CLIENT_SECRET` olmadan bilerek başarısız olur. Vercel Preview bu secret'ları devralmıyorsa build geçer ancak Google sağlayıcısı hiç eklenmez; kalıcı env secret yerine örnek başına rastgele secret kullanıldığı için giriş ve oturum sürekliliği kapalı kalır. Preview üzerinde OAuth smoke testi isteniyorsa ayrı Preview istemcisi/callback'i, Preview-scoped Sensitive Google env'leri ve kalıcı Preview `AUTH_SECRET` tanımlanmalıdır. Canlı ortamda gerçek anahtarlar ve `https://dusunce-izi.vercel.app/api/auth/callback/google` callback'i yapılandırıldı; yerel test credentials sağlayıcısı production'da açılamaz. OAuth uygulaması External + Testing durumunda kaldığı için yalnız test kullanıcısı eklenen öğretmenler giriş yapabilir; pilot genişlemeden önce yayınlama/doğrulama süreci tamamlanmalıdır.
-- `GEMINI_API_KEY` olmadan uygulama geliştirme fallback'iyle sınırlı analiz üretebilir fakat readiness 503 kalır; pilot kabulü gerçek model anahtarı ve maliyet/kota alarmlarıyla yapılmalıdır.
+- `GEMINI_API_KEY` olmadan test dışında otomatik analiz durur. Model hatası ve geçersiz çıktı için kuyruk yeniden deneme politikasını izleyin. Gerçek model kabulü için kota ve maliyet uyarıları tanımlayın.
 - Öğrenci portalındaki ses düğmesi gerçek mikrofon `MediaRecorder` akışına geçirildi; desteklenen WebM/Opus, WebM veya MP4 türü seçilir, süre kaydedilir ve stream/track'ler temizlenir. Mikrofon erişimi hassas kullanıcı izni gerektirdiği için gerçek cihaz kaydı otomasyonda açılmadı; pilot cihaz/tarayıcı matrisinde izin reddi, gerçek kayıt ve transkripsiyon kabul testi sürmektedir.
 - Çok sayıda HOTS becerisinin aynı soruda hedeflendiği uç durum Gemini structured-output şema karmaşıklık sınırına yaklaşabilir. Pilot soru şablonlarında beceri sayısı sınırlandırılmalı ve desteklenen azami seçim için sağlayıcı regresyon testi eklenmelidir.
 - Öğretmen kabuğuyla sarılan dashboard ve sınıf rotalarında oturumsuz doğrudan erişim `/sign-in` sayfasına yönlendirilir. `/admin` gibi kabuğu ayrı kalan korumalı rotalarda aynı davranış ayrıca regresyon testiyle izlenmelidir.
 - EduAnalytics local doğrulaması Google AI Studio'daki mevcut `eduanaltc360` anahtarını yalnız process environment içinde kullandı; yeni `dusunce-izi-backend` anahtar isteği Google tarafından `suspicious request` olarak reddedildi. Pilot deployment öncesinde uygulamaya özel anahtar oluşturulmalı veya mevcut anahtarın diğer tüketicileri envanterlenip kontrollü rotasyon yapılmalı; anahtar hiçbir kaynak dosyasına yazılmamalıdır.
 - Production dışı bellek adaptörleri geliştirici testleri için kalır. Pilot kabulü yalnız gerçek PostgreSQL CI ve production-benzeri ortam üzerinden yapılmalıdır.
 - Eski prototip tabloları (`profiles`, `siniflar`, `sinavlar`, `sorular`, `cevaplar` ve ilişkili tablo) mevcut Supabase RLS politikalarını kullanır. Performance Advisor bu yüzeyde `auth_rls_initplan`, çoklu permissive policy ve eksik FK index uyarıları verir; Prisma pilot tablolarından ayrı bir politika/performance bakım turu gereklidir.
+
+## Netlify üzerinde ayrı deneme yayını
+
+### Ücretsiz yazılı yanıt ön incelemesi
+
+Netlify derlemesinde `PILOT_TEXT_REVIEW` etkinleşir. Gemini anahtarı tanımlı
+değilken yalnız metin içeren yanıtlar için uygulama içinde kavram eşleştirmesi
+çalışır. Bu özellik için yeni anahtar, SQL geçişi veya harici zamanlayıcı gerekmez.
+Önce PostgreSQL testlerini çalıştırın. Sonra Netlify'de güncel dalı derleyin.
+Vercel ve mevcut Gemini iş akışını değiştirmeyin.
+
+1. Örnek bir öğrenciyle yazılı yanıtı kaydedin ve sınavı teslim edin.
+   Kuyruğa ekleme aynı veritabanı işlemi içinde yapılır. Teslimden sonra
+   Next.js `after` yalnız bu teslimin metin yanıtlarını işler.
+2. Öğretmen inceleme ekranında bekleyen yanıtlar varsa yetki denetimli
+   sunucu eylemi aynı sınavın hazır işlerini üçerli gruplar halinde işler.
+   Bu yol eski kayıtları da kapsar. Sayfa arka arkaya en fazla 12 kez
+   kontrol eder. Zaman aşımında durumu yenileyin. Süresi dolmamış iş kilidi
+   varken ikinci bir işlem başlamaz. Sayfanın açılmadığı durumlarda kesintiye
+   uğrayan işler için kesintisiz çalışan bir zamanlayıcı garantisi yoktur.
+3. Sonuçta `tr-concept-review-v1`, boş puan ve öğretmen onayı beklendiğini
+   kontrol edin. Kavramlar ve kanıt cümleleri dilsel ipuçlarıdır. Eş anlamlı
+   sözcükler, olumsuzlama ve farklı anlatımlar hatalı eşleşebilir. Öğretmen
+   puanı seçmeden kayıt onaylanmaz. Eşleşmeler başarı veya yanılgı sayılmaz.
+4. Görsel ve sesli yanıtlar için ayrı depolama, model ve çalışan gerekir.
+   Gemini'ye geçerken bu hizmetleri birlikte yapılandırın. Geri dönüşte
+   dağıtımı önceki sürüme alın ve kuyruğu silmeyin.
+
+### İlk kurulum
+
+Bu bölüm kurulum tarifidir. Yayını doğrulamak için aşağıdaki kabul kontrollerini tamamlayın.
+
+1. Yeni bir Netlify sitesinde `kilicefe/dusunce-izi` deposunun incelenmiş dalını seçin. Eski `eduanalytics360-app` sitesinin deposu farklıdır. Next.js runtime, `npm run build` ve `.next` kullanın. Derleme sırasında veritabanını değiştirmeyin.
+2. Yalnız sentetik veri içeren PostgreSQL kullanın. Yeni veritabanlarında yetkili bağlantıyla önce `npx prisma migrate deploy` çalıştırın. Daha önce hazırlanan [test ortamında](PREVIEW_TEST_ENVIRONMENT.md) üç migration kaydını kontrol edin. Uygulamaya yalnız test tablolarında yetkili ayrı bir rol verin.
+3. Yeni sitenin Google web istemcisinde tam HTTPS adresine `/api/auth/callback/google` ekleyin. Sadece deneme öğretmenlerini yetkilendirin. Netlify'de yalnız bu sitenin Production bağlamında derleme ve sunucu işlevleri için `DATABASE_URL`, bağımsız `AUTH_SECRET`, `GOOGLE_CLIENT_ID` ve `GOOGLE_CLIENT_SECRET` tanımlayın. Vercel anahtarlarını taşımayın. `AUTH_URL` ile `NEXT_PUBLIC_APP_URL` aynı HTTPS kök adresini göstermelidir. `ENABLE_TEST_AUTH=false` kullanın. `E2E_TEST_PASSWORD` ve `VERCEL_ENV` tanımlamayın.
+4. Dal ve PR önizlemelerini site ayarlarından kapatın. `netlify.toml` içindeki atlama komutu dakika tasarrufu sağlar. Anahtarları korumak için ayrıca dağıtım bağlamını sınırlandırın. Ayar değişince yeniden derleyin. İlk dağıtımda oturumsuz panel yönlendirmesini, gerçek Google giriş ve çıkışını, örnek sınıfı ve taslak sınavın yenileme sonrası kalıcılığını kontrol edin.
+5. Free Legacy kotası dolarsa hizmet kesilebilir. Medya için ayrı özel Storage kovası ve sunucu anahtarı gerekir. Vercel cron ayarları bu siteye aktarılmaz. Ayrı bir zamanlayıcı, çalışan kuyruk tüketicisi ve onaylanmış model erişimi doğrulanana kadar gerçek öğrenci verisi kullanmayın. Geri almak için yeni yayını durdurun, bu siteye ait erişimleri iptal edin ve eski siteyi koruyun.

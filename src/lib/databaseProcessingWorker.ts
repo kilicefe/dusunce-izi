@@ -7,6 +7,21 @@ import {
 } from './aiProvider';
 import { downloadStoredMediaAsDataUrl } from './mediaStorage';
 import prisma from './prisma';
+import { reviewText } from './textReview';
+import { drainProcessingQueue } from './durableProcessingQueue';
+import { randomUUID } from 'node:crypto';
+
+export function usesTextReview() {
+  return process.env.PILOT_TEXT_REVIEW === 'true' && !process.env.GEMINI_API_KEY;
+}
+
+export async function processTextJobs(responseIds: string[]) {
+  if (!usesTextReview() || !responseIds.length) return;
+  return drainProcessingQueue({
+    responseIds, workerId: 'text-' + randomUUID(), batchSize: Math.min(responseIds.length, 3),
+    handler: processDurableResponseJob,
+  });
+}
 
 export async function processDurableResponseJob(job: ResponseProcessingJob): Promise<void> {
   const alreadyProcessed = await prisma.multimodalResponseSnapshot.findUnique({
@@ -32,10 +47,6 @@ export async function processDurableResponseJob(job: ResponseProcessingJob): Pro
   });
   if (!response) throw new Error(`STUDENT_RESPONSE_NOT_FOUND: ${job.studentResponseId}`);
 
-  await prisma.examAttempt.update({
-    where: { id: response.attemptId },
-    data: { status: 'PROCESSING' },
-  });
 
   const imageDataUrls = await Promise.all(
     response.imageResponses.map((image) =>
@@ -71,7 +82,8 @@ export async function processDurableResponseJob(job: ResponseProcessingJob): Pro
       })
     : null;
 
-  const aiResult = await analyzeQualitativeResponse({
+  const analyze = usesTextReview() ? reviewText : analyzeQualitativeResponse;
+  const aiResult = await analyze({
     studentResponseId: response.id,
     questionPrompt: response.question.questionText,
     teacherInstructions: response.question.teacherNotes || '',
@@ -231,10 +243,6 @@ export async function processDurableResponseJob(job: ResponseProcessingJob): Pro
           visualAnalysis: Boolean(visualResult),
         },
       },
-    });
-    await tx.examAttempt.update({
-      where: { id: response.attemptId },
-      data: { status: 'NEEDS_TEACHER_REVIEW' },
     });
   });
 }

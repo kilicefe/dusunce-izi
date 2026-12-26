@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { getClassroom, archiveClassroom, restoreClassroom } from '@/app/actions/classroomActions';
 import { addStudentToRoster, previewAndImportCSV } from '@/app/actions/rosterActions';
 import { Users, UserPlus, Upload, ArrowLeft, Archive, RefreshCw, CheckCircle, AlertTriangle, FileSpreadsheet } from 'lucide-react';
-import Link from 'next/link';
+import { TeacherLink as Link } from '@/components/teacher/TeacherLink';
 
 export default function ClassroomDetailClient({ id }: { id: string }) {
   const [classroom, setClassroom] = useState<any>(null);
@@ -68,6 +68,7 @@ export default function ClassroomDetailClient({ id }: { id: string }) {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    setCsvPreviewResult(null);
     const reader = new FileReader();
     reader.onload = async (evt) => {
       const text = evt.target?.result as string;
@@ -78,7 +79,7 @@ export default function ClassroomDetailClient({ id }: { id: string }) {
           const preview = await previewAndImportCSV(id, text, false);
           setCsvPreviewResult(preview);
         } catch (err: any) {
-          setError(err.message || 'CSV önizleme hatası');
+          setError('CSV okunamadı. İlk satırda okul_no, ad, soyad başlıklarını ve dosya biçimini kontrol edin.');
         } finally {
           setCsvLoading(false);
         }
@@ -273,6 +274,9 @@ export default function ClassroomDetailClient({ id }: { id: string }) {
                 <span className="text-red-600">Hatalı: {csvPreviewResult.invalidCount}</span>
               </div>
 
+              {csvPreviewResult.rows.filter((row: { valid: boolean }) => !row.valid)
+                .map((row: { rowIndex: number; error: string }) =>
+                  <p key={row.rowIndex} className="text-red-700">Kayıt {row.rowIndex} · {row.error}</p>)}
               {csvPreviewResult.validCount > 0 && (
                 <button
                   type="button"

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
+import { TeacherLink as Link } from '@/components/teacher/TeacherLink';
 import {
   FileText,
   Plus,
@@ -42,6 +42,10 @@ interface ExamItem {
   };
 }
 
+function blankQuestion() {
+  return { questionText: '', teacherNotes: '', teacherRubric: '', concepts: '', misconceptions: '' };
+}
+
 export function ExamManager({
   initialExams,
   classrooms,
@@ -56,6 +60,8 @@ export function ExamManager({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  const [pendingExam, setPendingExam] = useState<string | null>(null);
+
   // Form State
   const [title, setTitle] = useState('');
   const [subject, setSubject] = useState('Fen Bilimleri');
@@ -63,24 +69,7 @@ export function ExamManager({
   const [unit, setUnit] = useState('');
   const [topic, setTopic] = useState('');
   const [description, setDescription] = useState('');
-  const [questions, setQuestions] = useState([
-    {
-      title: '1. Soru: Isı ve Genleşme İlkesi',
-      questionText: 'Isı alan metallerde tanecik boyutu ve hareket hızı nasıl değişir? Tanecik modeline göre açıklayınız.',
-      teacherNotes: 'Öğrenciden tanecikler arası mesafenin arttığını vurgulaması beklenmektedir.',
-      maximumScore: 100,
-      allowedResponseModes: ['DIRECT_TEXT', 'HANDWRITTEN_IMAGE', 'AUDIO_EXPLANATION'],
-      targetedSkills: ['causalReasoning', 'problemUnderstanding'],
-      expectedConcepts: [
-        { conceptName: 'Tanecik Hızı ve Kinetik Enerji', description: 'Isı aldıkça kinetik enerji artar', importance: 'essential', isEssential: true },
-        { conceptName: 'Tanecikler Arası Mesafe', description: 'Genleşmede tanecikler arası mesafe artar', importance: 'essential', isEssential: true },
-      ],
-      misconceptions: [
-        { code: 'MIS-01', title: 'Tanecik Boyutunun Büyümesi', description: 'Madde ısınınca taneciklerin kendi hacmi büyür sanılması', remedy: 'Tanecik boyutunun değişmediği simülasyonla gösterilmeli' },
-      ],
-      teacherRubric: '0: Cevap yok / yanlış\n2: Kısmi doğru\n4: Tam doğru ve nedensel açıklama',
-    },
-  ]);
+  const [questions, setQuestions] = useState(() => [blankQuestion()]);
 
   const filteredExams = exams.filter((e) => {
     const matchesSearch = e.title.toLowerCase().includes(searchTerm.toLowerCase()) || e.subject.toLowerCase().includes(searchTerm.toLowerCase());
@@ -88,22 +77,7 @@ export function ExamManager({
     return matchesSearch && matchesStatus;
   });
 
-  const handleAddQuestion = () => {
-    setQuestions([
-      ...questions,
-      {
-        title: `${questions.length + 1}. Soru: Yeni Soru`,
-        questionText: '',
-        teacherNotes: '',
-        maximumScore: 100,
-        allowedResponseModes: ['DIRECT_TEXT', 'HANDWRITTEN_IMAGE', 'AUDIO_EXPLANATION'],
-        targetedSkills: ['causalReasoning'],
-        expectedConcepts: [{ conceptName: '', description: '', importance: 'essential', isEssential: true }],
-        misconceptions: [{ code: `MIS-0${questions.length + 1}`, title: '', description: '', remedy: '' }],
-        teacherRubric: '',
-      },
-    ]);
-  };
+  const handleAddQuestion = () => setQuestions(prev => [...prev, blankQuestion()]);
 
   const handleCreateExam = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,12 +96,25 @@ export function ExamManager({
         unit,
         topic,
         description,
-        questions,
+        questions: questions.map((q, i) => ({
+          title: 'Soru ' + (i + 1), questionText: q.questionText.trim(), teacherNotes: q.teacherNotes,
+          teacherRubric: q.teacherRubric, maximumScore: 100,
+          allowedResponseModes: ['DIRECT_TEXT', 'HANDWRITTEN_IMAGE', 'AUDIO_EXPLANATION'],
+          targetedSkills: ['causalReasoning', 'problemUnderstanding'],
+          expectedConcepts: q.concepts.split('\n').map(v => v.trim()).filter(Boolean)
+            .map(conceptName => ({ conceptName, importance: 'essential', isEssential: true })),
+          misconceptions: q.misconceptions.split('\n').map(v => v.trim()).filter(Boolean)
+            .map((title, j) => ({ code: 'MIS-' + (i + 1) + '-' + (j + 1), title, description: title })),
+        })),
       });
 
       setExams([created, ...exams]);
       setIsModalOpen(false);
       // Reset
+      setQuestions([blankQuestion()]);
+      setDescription('');
+      setSearchTerm('');
+      setStatusFilter('ALL');
       setTitle('');
       setUnit('');
       setTopic('');
@@ -139,13 +126,15 @@ export function ExamManager({
   };
 
   const handleTogglePublish = async (examId: string, currentStatus: string) => {
+    if (pendingExam) return;
+    setPendingExam(examId);
     const newStatus = currentStatus === 'PUBLISHED' ? 'CLOSED' : 'PUBLISHED';
     try {
       const updated = await updateExamStatus(examId, newStatus);
-      setExams(exams.map((e) => (e.id === examId ? { ...e, status: updated.status } : e)));
+      setExams(prev => prev.map(e => e.id === examId ? { ...e, status: updated.status } : e));
     } catch (err: any) {
-      alert(err.message || 'Durum güncellenemedi');
-    }
+      alert('Durum güncellenemedi. Yenileyip tekrar deneyin.');
+    } finally { setPendingExam(null); }
   };
 
   const handleDeleteExam = async (examId: string) => {
@@ -168,7 +157,7 @@ export function ExamManager({
             Sınıf İçi Sınav ve Açık Uçlu Analiz Yönetimi
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Geleneksel kağıt ve çoklu-modlu cevaplar için otomatik pedagojik yapay zeka analiz sınavları tanımlayın.
+            Sınav hazırlayın, öğrenci yanıtlarını inceleyin ve sınıf raporlarını görüntüleyin.
           </p>
         </div>
         <button
@@ -216,9 +205,9 @@ export function ExamManager({
       {filteredExams.length === 0 ? (
         <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center">
           <BookOpen className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-          <h3 className="text-base font-semibold text-slate-800">Henüz kayıtlı sınav bulunamadı</h3>
+          <h3 className="text-base font-semibold text-slate-800">{exams.length ? 'Filtreye uygun sınav bulunamadı' : 'Henüz kayıtlı sınav bulunamadı'}</h3>
           <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-            Öğrencileriniz için açık uçlu, görsel veya sesli yanıt içeren ilk sınavınızı oluşturun.
+            {exams.length ? 'Aramayı veya durum filtresini değiştirin.' : 'Öğrencileriniz için ilk sınavınızı oluşturun.'}
           </p>
           <button
             onClick={() => setIsModalOpen(true)}
@@ -274,8 +263,9 @@ export function ExamManager({
               </div>
 
               {/* Action Buttons */}
-              <div className="bg-slate-50 p-3 border-t border-slate-100 flex items-center justify-between gap-2">
+              <div className="bg-slate-50 p-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                 <button
+                  disabled={!!pendingExam}
                   onClick={() => handleTogglePublish(exam.id, exam.status)}
                   className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition ${
                     exam.status === 'PUBLISHED'
@@ -283,16 +273,16 @@ export function ExamManager({
                       : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                   }`}
                 >
-                  {exam.status === 'PUBLISHED' ? 'Kapat' : 'Yayınla'}
+                  {pendingExam === exam.id ? 'Güncelleniyor…' : exam.status === 'PUBLISHED' ? 'Kapat' : 'Yayınla'}
                 </button>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Link
                     href={`/dashboard/exams/${exam.id}/review`}
-                    className="p-1.5 rounded-lg text-slate-600 hover:text-indigo-600 hover:bg-white transition"
-                    title="Yapay Zeka Yanıt İnceleme"
+                    className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition"
+                    title="Yanıtları incele"
                   >
-                    <Eye className="w-4 h-4" />
+                    <Eye className="w-4 h-4" /> Yanıtları incele
                   </Link>
                   <Link
                     href={`/dashboard/exams/${exam.id}/analytics`}
@@ -331,6 +321,7 @@ export function ExamManager({
                 Yeni Sınıf İçi Sınav Tanımla
               </h2>
               <button
+                aria-label="Formu kapat"
                 onClick={() => setIsModalOpen(false)}
                 className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
               >
@@ -361,6 +352,7 @@ export function ExamManager({
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Hedef Sınıf *</label>
                   <select
+                    aria-label="Hedef sınıf"
                     value={classroomId}
                     onChange={(e) => setClassroomId(e.target.value)}
                     className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
@@ -421,59 +413,30 @@ export function ExamManager({
 
                 {questions.map((q, idx) => (
                   <div key={idx} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                    <div className="font-bold text-slate-800">{q.title}</div>
-                    <div>
-                      <label className="block text-slate-600 font-medium mb-1">Soru Metni *</label>
-                      <textarea
-                        required
-                        rows={2}
-                        value={q.questionText}
-                        onChange={(e) => {
-                          const updated = [...questions];
-                          updated[idx].questionText = e.target.value;
-                          setQuestions(updated);
-                        }}
-                        className="w-full p-2 border border-slate-200 rounded-lg bg-white"
-                      />
+                    <div className="flex flex-wrap items-center gap-3 font-semibold">
+                      <strong className="mr-auto">Soru {idx + 1}</strong>
+                      {idx > 0 && <button type="button" onClick={() => {
+                        const next = [...questions];
+                        [next[idx - 1], next[idx]] = [q, next[idx - 1]];
+                        setQuestions(next);
+                      }}>Yukarı taşı</button>}
+                      {questions.length > 1 && <button className="text-red-700" type="button"
+                        onClick={() => setQuestions(questions.filter((_, i) => i !== idx))}>Soruyu kaldır</button>}
                     </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-slate-600 font-medium mb-1">Beklenen Doğru Kavramlar</label>
-                        <input
-                          type="text"
-                          placeholder="ör. Tanecik kinetik enerjisi artar"
-                          value={q.expectedConcepts[0]?.conceptName || ''}
-                          onChange={(e) => {
-                            const updated = [...questions];
-                            if (!updated[idx].expectedConcepts[0]) {
-                              updated[idx].expectedConcepts = [{ conceptName: '', description: '', importance: 'essential', isEssential: true }];
-                            }
-                            updated[idx].expectedConcepts[0].conceptName = e.target.value;
-                            setQuestions(updated);
-                          }}
-                          className="w-full p-2 border border-slate-200 rounded-lg bg-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-slate-600 font-medium mb-1">Hedeflenen Kavram Yanılgısı (Varsa)</label>
-                        <input
-                          type="text"
-                          placeholder="ör. MIS-01: Tanecik boyutu genleşir sanılması"
-                          value={q.misconceptions[0]?.title || ''}
-                          onChange={(e) => {
-                            const updated = [...questions];
-                            if (!updated[idx].misconceptions[0]) {
-                              updated[idx].misconceptions = [{ code: 'MIS-01', title: '', description: '', remedy: '' }];
-                            }
-                            updated[idx].misconceptions[0].title = e.target.value;
-                            updated[idx].misconceptions[0].description = e.target.value;
-                            setQuestions(updated);
-                          }}
-                          className="w-full p-2 border border-slate-200 rounded-lg bg-white"
-                        />
-                      </div>
-                    </div>
+                    {([
+                      ['questionText', 'Soru metni *'],
+                      ['concepts', 'Beklenen kavramlar (her satıra bir kavram)'],
+                      ['misconceptions', 'Kavram yanılgıları (her satıra bir yanılgı)'],
+                      ['teacherRubric', 'Puanlama ölçütleri (0–4)'],
+                      ['teacherNotes', 'Öğretmen notları'],
+                    ] as const).map(([field, label]) => (
+                      <label key={field} className="block font-medium text-slate-700">{label}
+                        <textarea rows={field === 'questionText' ? 3 : 2} required={field === 'questionText'}
+                          className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2"
+                          value={q[field]} onChange={e => setQuestions(questions.map((item, i) =>
+                            i === idx ? { ...item, [field]: e.target.value } : item))} />
+                      </label>
+                    ))}
                   </div>
                 ))}
               </div>

@@ -1,5 +1,9 @@
 'use server';
 
+import { cookies } from 'next/headers';
+import { after } from 'next/server';
+import { processTextJobs, usesTextReview } from '@/lib/databaseProcessingWorker';
+import { matchesStudentCode } from '@/lib/studentAccess';
 import { z } from 'zod';
 import prisma from '@/lib/prisma';
 import {
@@ -18,7 +22,6 @@ import {
   createSignedStudentMediaUpload,
   createSignedMediaUrl,
   deleteStoredMedia,
-  uploadStudentMedia,
   validateStoredStudentMedia,
 } from '@/lib/mediaStorage';
 import { ExamAttempt, AttemptStatus } from '@/types/database';
@@ -34,21 +37,28 @@ function revalidateTeacherExamViews(examId: string) {
 }
 
 const studentLoginSchema = z.object({
-  shortCode: z.string().min(1, 'Sınav kodu girilmelidir'),
-  schoolNumber: z.string().min(1, 'Okul numarası girilmelidir'),
+  shortCode: z.string().trim().min(1, 'Sınav kodu girilmelidir'),
+  schoolNumber: z.string().trim().min(1, 'Okul numarası girilmelidir'),
 });
 
+async function sessionToken(shortCode: string) {
+  const token = (await cookies()).get('edu-attempt-' + shortCode)?.value;
+  if (!token) throw new Error('SESSION_EXPIRED');
+  return token;
+}
+
 const studentMediaUploadSchema = z.object({
-  attemptToken: z.string().min(1),
+  shortCode: z.string().trim().min(1),
+  attemptId: z.string().uuid(),
   questionId: z.string().uuid(),
   kind: z.enum(['image', 'audio']),
-  mimeType: z.string().min(1).max(128),
+  mimeType: z.string().trim().min(1).max(128),
   fileSize: z.number().int().positive(),
 });
 
-async function getWritableStudentResponse(attemptToken: string, questionId: string) {
+async function getWritableStudentResponse(attemptToken: string, questionId: string, attemptId: string) {
   const attempt = await prisma.examAttempt.findUnique({
-    where: { attemptTokenHash: hashAttemptToken(attemptToken) },
+    where: { id: attemptId, attemptTokenHash: hashAttemptToken(attemptToken), exam: { status: 'PUBLISHED', deletedAt: null } },
   });
   if (!attempt) throw new Error('NOT_FOUND: Oturum bulunamadı');
   if (attempt.status !== 'IN_PROGRESS') throw new Error('ATTEMPT_NOT_WRITABLE');
@@ -85,8 +95,8 @@ export async function createStudentMediaUploadTarget(
 
   try {
     const { attempt, response } = await getWritableStudentResponse(
-      validation.data.attemptToken,
-      validation.data.questionId
+      await sessionToken(validation.data.shortCode),
+      validation.data.questionId, validation.data.attemptId
     );
     const target = await createSignedStudentMediaUpload({
       attemptId: attempt.id,
@@ -112,7 +122,7 @@ export async function createStudentMediaUploadTarget(
   }
 }
 
-export async function loginStudentForExam(shortCode: string, schoolNumber: string) {
+export async function loginStudentForExam(shortCode: string, schoolNumber: string, code = '') {
   const validation = studentLoginSchema.safeParse({ shortCode, schoolNumber });
   if (!validation.success) {
     return {
@@ -140,7 +150,7 @@ export async function loginStudentForExam(shortCode: string, schoolNumber: strin
       return { ok: false as const, error: 'Belirtilen koda sahip aktif sınav bulunamadı' };
     }
 
-    if (exam.status !== 'PUBLISHED') {
+    if (exam.deletedAt || (exam.status !== 'PUBLISHED' && exam.status !== 'CLOSED')) {
       return { ok: false as const, error: 'Bu sınav henüz öğrenci erişimine açılmamıştır' };
     }
 
@@ -148,10 +158,10 @@ export async function loginStudentForExam(shortCode: string, schoolNumber: strin
       (s) => s.schoolNumber.trim().toLowerCase() === validated.schoolNumber.trim().toLowerCase()
     );
 
-    if (!student) {
+    if (!student || exam.teacherId !== exam.classroom.teacherId || !matchesStudentCode(exam.id, student.id, code)) {
       return {
         ok: false as const,
-        error: 'Bu okul numarasına sahip öğrenci bu sınıfta bulunamadı',
+        error: 'Okul numarası veya kişisel kod hatalı.',
       };
     }
 
@@ -164,6 +174,13 @@ export async function loginStudentForExam(shortCode: string, schoolNumber: strin
       },
     });
 
+    if (exam.status === 'CLOSED' && (!attempt?.submittedAt || !exam.showFeedbackAfterApproval)) {
+      return { ok: false as const, error: 'Sınav kapandı. Yeni yanıt kabul edilmiyor.' };
+    }
+    if (attempt && (['EXPIRED', 'INVALIDATED'].includes(attempt.status) ||
+        (!exam.allowResume && attempt.status === 'IN_PROGRESS'))) {
+      return { ok: false as const, error: 'Bu oturuma tekrar giriş yapılamıyor.' };
+    }
     const rawAttemptToken = generateAttemptToken();
     const attemptTokenHash = hashAttemptToken(rawAttemptToken);
 
@@ -183,11 +200,14 @@ export async function loginStudentForExam(shortCode: string, schoolNumber: strin
       });
     }
 
+    (await cookies()).set('edu-attempt-' + exam.shortCode, rawAttemptToken, {
+      httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax',
+      path: '/exam/' + exam.shortCode, maxAge: 8 * 60 * 60,
+    });
     revalidateTeacherExamViews(exam.id);
 
     return {
       ok: true as const,
-      attemptToken: rawAttemptToken,
       studentName: `${student.firstName} ${student.lastName}`,
       schoolNumber: student.schoolNumber,
       examTitle: exam.title,
@@ -229,9 +249,9 @@ export async function loginStudentForExam(shortCode: string, schoolNumber: strin
       setItem(STORAGE_KEYS.ATTEMPTS, attempts);
     }
 
+    (await cookies()).set('edu-attempt-' + exam.shortCode, attempt.attemptToken, { httpOnly: true, path: '/exam/' + exam.shortCode });
     return {
       ok: true as const,
-      attemptToken: attempt.attemptToken,
       studentName: `Öğrenci #${validated.schoolNumber}`,
       schoolNumber: validated.schoolNumber,
       examTitle: exam.title,
@@ -241,47 +261,57 @@ export async function loginStudentForExam(shortCode: string, schoolNumber: strin
   }
 }
 
-export async function getStudentAttemptData(attemptToken: string) {
+export async function getStudentAttemptData(shortCode: string) {
+  const attemptToken = await sessionToken(shortCode);
   if (isDbAvailable()) {
     const attempt = await prisma.examAttempt.findUnique({
-      where: { attemptTokenHash: hashAttemptToken(attemptToken) },
-      include: {
-        studentRoster: true,
+      where: { attemptTokenHash: hashAttemptToken(attemptToken), exam: { deletedAt: null, status: { in: ['PUBLISHED', 'CLOSED'] } } },
+      select: {
+        id: true, status: true, submittedAt: true,
+        studentRoster: { select: { firstName: true, lastName: true, schoolNumber: true } },
         exam: {
-          include: {
+          select: {
+            title: true, subject: true, shortCode: true, status: true, showFeedbackAfterApproval: true,
             questions: {
+              where: { deletedAt: null },
               orderBy: { questionOrder: 'asc' },
-              include: {
-                expectedConcepts: true,
-              },
+              select: { id: true, title: true, questionText: true },
             },
           },
         },
         responses: {
-          include: {
-            textResponse: true,
-            imageResponses: true,
-            audioResponse: true,
+          select: {
+            questionId: true,
+            textResponse: { select: { content: true } },
+            imageResponses: { orderBy: { orderIndex: 'asc' }, select: { storageUrl: true } },
+            audioResponse: { select: { storageUrl: true, durationSeconds: true } },
+            teacherReviews: {
+              orderBy: { reviewedAt: 'desc' }, take: 1,
+              select: { status: true, feedbackText: true },
+            },
           },
         },
       },
     });
-
-    if (!attempt) throw new Error('NOT_FOUND: Sınav oturumu bulunamadı');
-
-    const { attemptTokenHash: _attemptTokenHash, ...publicAttempt } = attempt;
+    if (!attempt || attempt.exam.shortCode !== shortCode || ['INVALIDATED', 'EXPIRED'].includes(attempt.status)) return null;
+    const submitted = Boolean(attempt.submittedAt);
     return {
-      ...publicAttempt,
+      id: attempt.id, status: attempt.status, submitted,
+      exam: attempt.exam, studentRoster: attempt.studentRoster,
       responses: await Promise.all(
         attempt.responses.map(async (response) => ({
-          ...response,
-          imageResponses: await Promise.all(
+          questionId: response.questionId,
+          textResponse: submitted ? null : response.textResponse,
+          feedback: attempt.submittedAt && attempt.exam.showFeedbackAfterApproval &&
+            ['APPROVED', 'APPROVED_WITH_CHANGES'].includes(response.teacherReviews[0]?.status)
+              ? response.teacherReviews[0]?.feedbackText : null,
+          imageResponses: submitted ? [] : await Promise.all(
             response.imageResponses.map(async (image) => ({
               ...image,
               signedUrl: await createSignedMediaUrl(image.storageUrl),
             }))
           ),
-          audioResponse: response.audioResponse
+          audioResponse: !submitted && response.audioResponse
             ? {
                 ...response.audioResponse,
                 signedUrl: await createSignedMediaUrl(response.audioResponse.storageUrl),
@@ -300,7 +330,6 @@ export async function getStudentAttemptData(attemptToken: string) {
 
     return {
       id: attempt?.id || attemptToken,
-      attemptToken,
       status: attempt?.status || 'IN_PROGRESS',
       studentRoster: {
         firstName: 'Ahmet',
@@ -308,6 +337,7 @@ export async function getStudentAttemptData(attemptToken: string) {
         schoolNumber: '104',
       },
       exam: exam || {
+        shortCode: '',
         title: 'Örnek Fen Bilimleri Sınavı',
         subject: 'Fen Bilimleri',
         questions: [],
@@ -318,175 +348,79 @@ export async function getStudentAttemptData(attemptToken: string) {
 }
 
 export async function saveStudentResponse(payload: {
-  attemptToken: string;
+  shortCode: string;
+  attemptId: string;
   questionId: string;
   typedText?: string;
   imageUrls?: string[];
   audioUrl?: string;
   audioDuration?: number;
 }) {
+  const attemptToken = await sessionToken(payload.shortCode);
   if (isDbAvailable()) {
     const { attempt, response } = await getWritableStudentResponse(
-      payload.attemptToken,
-      payload.questionId
+      attemptToken,
+      payload.questionId, payload.attemptId
     );
 
-    if (payload.typedText !== undefined) {
-      await prisma.textResponse.upsert({
-        where: { studentResponseId: response.id },
-        create: {
-          studentResponseId: response.id,
-          content: payload.typedText,
-          charCount: payload.typedText.length,
-        },
-        update: {
-          content: payload.typedText,
-          charCount: payload.typedText.length,
-        },
-      });
+    const [images, audio] = await Promise.all([
+      prisma.imageResponse.findMany({ where: { studentResponseId: response.id } }),
+      prisma.audioResponse.findUnique({ where: { studentResponseId: response.id } }),
+    ]);
+    const urls = payload.imageUrls;
+    if (urls && (urls.length > 5 || new Set(urls).size !== urls.length)) throw new Error('INVALID_IMAGES');
+    const validate = (storageReference: string, kind: 'image' | 'audio') =>
+      validateStoredStudentMedia({ storageReference, kind, attemptId: attempt.id, studentResponseId: response.id });
+    // Storage downloads stay outside the transaction. Only replace references after validation.
+    const added: Array<Awaited<ReturnType<typeof validate>> & { orderIndex: number }> = [];
+    for (const [orderIndex, url] of (urls ?? []).entries()) {
+      if (!images.some(i => i.storageUrl === url)) {
+        added.push({ ...await validate(url, 'image'), orderIndex });
+      }
     }
+    const clip = payload.audioUrl && payload.audioUrl !== audio?.storageUrl
+      ? await validate(payload.audioUrl, 'audio') : null;
+    const removed = images.filter(i => urls && !urls.includes(i.storageUrl)).map(i => i.storageUrl);
+    if (audio && payload.audioUrl !== undefined && payload.audioUrl !== audio.storageUrl) removed.push(audio.storageUrl);
 
-    if (payload.imageUrls !== undefined) {
-      if (payload.imageUrls.length > 5) throw new Error('TOO_MANY_IMAGES');
-      const currentImages = await prisma.imageResponse.findMany({
-        where: { studentResponseId: response.id },
+    await prisma.$transaction(async tx => {
+      const writable = await tx.examAttempt.updateMany({
+        where: { id: attempt.id, attemptTokenHash: hashAttemptToken(attemptToken),
+          status: 'IN_PROGRESS', submittedAt: null, exam: { status: 'PUBLISHED', deletedAt: null } },
+        data: { status: 'IN_PROGRESS' },
       });
-      const currentByReference = new Map(
-        currentImages.map((image) => [image.storageUrl, image])
-      );
-      const newImages: Array<{
-        storageReference: string;
-        mimeType: string;
-        fileSize: number;
-      }> = [];
-
-      try {
-        for (const value of payload.imageUrls) {
-          if (value.startsWith('data:')) {
-            newImages.push(
-              await uploadStudentMedia({
-                attemptId: attempt.id,
-                studentResponseId: response.id,
-                kind: 'image',
-                dataUrl: value,
-              })
-            );
-          } else if (!currentByReference.has(value)) {
-            newImages.push(
-              await validateStoredStudentMedia({
-                storageReference: value,
-                attemptId: attempt.id,
-                studentResponseId: response.id,
-                kind: 'image',
-              })
-            );
+      if (!writable.count) throw new Error('ATTEMPT_NOT_WRITABLE');
+      const revision = await tx.studentResponse.updateMany({
+        where: { id: response.id, updatedAt: response.updatedAt },
+        data: { updatedAt: new Date() },
+      });
+      if (!revision.count) throw new Error('RESPONSE_CHANGED');
+      const studentResponseId = response.id;
+      if (payload.typedText !== undefined) {
+        const text = { content: payload.typedText, charCount: payload.typedText.length };
+        await tx.textResponse.upsert({ where: { studentResponseId }, create: { studentResponseId, ...text }, update: text });
+      }
+      if (urls) {
+        await tx.imageResponse.deleteMany({ where: { studentResponseId, storageUrl: { in: removed } } });
+        for (const image of images) {
+          const orderIndex = urls.indexOf(image.storageUrl);
+          if (orderIndex >= 0 && orderIndex !== image.orderIndex) {
+            await tx.imageResponse.update({ where: { id: image.id }, data: { orderIndex } });
           }
         }
-
-        const retainedReferences = new Set(
-          payload.imageUrls.filter((value) => currentByReference.has(value))
-        );
-        const uploadedForCreate = [...newImages];
-        await prisma.$transaction([
-          prisma.imageResponse.deleteMany({
-            where: {
-              studentResponseId: response.id,
-              storageUrl: { notIn: [...retainedReferences] },
-            },
-          }),
-          ...payload.imageUrls.map((value, index) => {
-            const current = currentByReference.get(value);
-            if (current) {
-              return prisma.imageResponse.update({
-                where: { id: current.id },
-                data: { orderIndex: index },
-              });
-            }
-
-            const uploaded = uploadedForCreate.shift();
-            if (!uploaded) throw new Error('MEDIA_UPLOAD_RESULT_MISSING');
-            return prisma.imageResponse.create({
-              data: {
-                studentResponseId: response.id,
-                storageUrl: uploaded.storageReference,
-                mimeType: uploaded.mimeType,
-                fileSize: uploaded.fileSize,
-                orderIndex: index,
-              },
-            });
-          }),
-        ]);
-
-        const removedImages = currentImages.filter(
-          (image) => !retainedReferences.has(image.storageUrl)
-        );
-        await Promise.allSettled(
-          removedImages.map((image) => deleteStoredMedia(image.storageUrl))
-        );
-      } catch (error) {
-        await Promise.allSettled(
-          newImages.map((image) => deleteStoredMedia(image.storageReference))
-        );
-        throw error;
-      }
-    }
-
-    if (payload.audioUrl !== undefined) {
-      const currentAudio = await prisma.audioResponse.findUnique({
-        where: { studentResponseId: response.id },
-      });
-
-      if (!payload.audioUrl) {
-        await prisma.audioResponse.deleteMany({ where: { studentResponseId: response.id } });
-        if (currentAudio) {
-          await Promise.allSettled([deleteStoredMedia(currentAudio.storageUrl)]);
-        }
-      } else if (payload.audioUrl === currentAudio?.storageUrl) {
-        await prisma.audioResponse.update({
-          where: { studentResponseId: response.id },
-          data: { durationSeconds: payload.audioDuration || currentAudio.durationSeconds },
-        });
-      } else {
-        const uploadedAudio = payload.audioUrl.startsWith('data:')
-          ? await uploadStudentMedia({
-              attemptId: attempt.id,
-              studentResponseId: response.id,
-              kind: 'audio',
-              dataUrl: payload.audioUrl,
-            })
-          : await validateStoredStudentMedia({
-              storageReference: payload.audioUrl,
-              attemptId: attempt.id,
-              studentResponseId: response.id,
-              kind: 'audio',
-            });
-        try {
-          await prisma.audioResponse.upsert({
-            where: { studentResponseId: response.id },
-            create: {
-              studentResponseId: response.id,
-              storageUrl: uploadedAudio.storageReference,
-              durationSeconds: payload.audioDuration || 10,
-              fileSize: uploadedAudio.fileSize,
-              mimeType: uploadedAudio.mimeType,
-            },
-            update: {
-              storageUrl: uploadedAudio.storageReference,
-              durationSeconds: payload.audioDuration || 10,
-              fileSize: uploadedAudio.fileSize,
-              mimeType: uploadedAudio.mimeType,
-            },
-          });
-        } catch (error) {
-          await Promise.allSettled([deleteStoredMedia(uploadedAudio.storageReference)]);
-          throw error;
-        }
-        if (currentAudio) {
-          await Promise.allSettled([deleteStoredMedia(currentAudio.storageUrl)]);
+        for (const { storageReference, ...data } of added) {
+          await tx.imageResponse.create({ data: { studentResponseId, storageUrl: storageReference, ...data } });
         }
       }
-    }
-
+      if (clip) {
+        const { storageReference, ...metadata } = clip;
+        const data = { ...metadata, storageUrl: storageReference, durationSeconds: payload.audioDuration || 1 };
+        await tx.audioResponse.upsert({ where: { studentResponseId }, create: { studentResponseId, ...data }, update: data });
+      } else if (payload.audioUrl === '') {
+        await tx.audioResponse.deleteMany({ where: { studentResponseId } });
+      }
+    });
+    await Promise.allSettled(removed.map(deleteStoredMedia));
     revalidateTeacherExamViews(attempt.examId);
     return { success: true, responseId: response.id };
   } else {
@@ -496,7 +430,7 @@ export async function saveStudentResponse(payload: {
 
     const responseObj: any = {
       id: `resp-${payload.questionId}`,
-      attemptId: payload.attemptToken,
+      attemptId: attemptToken,
       questionId: payload.questionId,
       textResponse: payload.typedText ? { content: payload.typedText } : undefined,
       imageResponses: (payload.imageUrls || []).map((url) => ({ url })),
@@ -508,25 +442,38 @@ export async function saveStudentResponse(payload: {
   }
 }
 
-export async function submitStudentExamAttempt(attemptToken: string) {
+export async function submitStudentExamAttempt(shortCode: string, attemptId: string) {
+  const attemptToken = await sessionToken(shortCode);
   if (isDbAvailable()) {
     const attempt = await prisma.examAttempt.findUnique({
-      where: { attemptTokenHash: hashAttemptToken(attemptToken) },
-      include: { responses: true },
+      where: { id: attemptId, attemptTokenHash: hashAttemptToken(attemptToken) },
+      select: { id: true, examId: true, submittedAt: true },
     });
+    if (!attempt) throw new Error('NOT_FOUND');
+    if (attempt.submittedAt) return { success: true };
 
-    if (!attempt) throw new Error('NOT_FOUND: Oturum bulunamadı');
-
-    await prisma.$transaction(async (tx) => {
-      await tx.examAttempt.update({
-        where: { id: attempt.id },
-        data: {
-          status: 'SUBMITTED',
-          submittedAt: attempt.submittedAt || new Date(),
+    const textIds = await prisma.$transaction(async (tx) => {
+      const updated = await tx.examAttempt.updateMany({
+        where: {
+          id: attempt.id, attemptTokenHash: hashAttemptToken(attemptToken),
+          status: 'IN_PROGRESS', submittedAt: null,
+          exam: { status: 'PUBLISHED', deletedAt: null },
         },
+        data: { status: 'SUBMITTED', submittedAt: new Date() },
       });
+      if (!updated.count) throw new Error('ATTEMPT_NOT_WRITABLE');
 
-      for (const response of attempt.responses) {
+      const responses = await tx.studentResponse.findMany({
+        where: { attemptId: attempt.id, question: { deletedAt: null } },
+        select: { id: true, textResponse: { select: { content: true } },
+          audioResponse: { select: { id: true } }, _count: { select: { imageResponses: true } } },
+      });
+      const answered = responses.filter(r => r.textResponse?.content.trim() || r.audioResponse || r._count.imageResponses);
+      if (!answered.length) throw new Error('EMPTY_ATTEMPT');
+      await tx.studentResponse.deleteMany({
+        where: { attemptId: attempt.id, id: { in: responses.filter(r => !answered.includes(r)).map(r => r.id) } },
+      });
+      for (const response of answered) {
         const idempotencyKey = `prepare-${response.id}-v1`;
         await tx.responseProcessingJob.upsert({
           where: { idempotencyKey },
@@ -540,8 +487,16 @@ export async function submitStudentExamAttempt(attemptToken: string) {
           },
         });
       }
+      return answered.filter(r => !r.audioResponse && !r._count.imageResponses).map(r => r.id);
     });
 
+    if (usesTextReview() && textIds.length) {
+      after(async () => {
+        for (let i = 0; i < textIds.length; i += 3) {
+          await processTextJobs(textIds.slice(i, i + 3));
+        }
+      });
+    }
     revalidateTeacherExamViews(attempt.examId);
 
     return { success: true };
