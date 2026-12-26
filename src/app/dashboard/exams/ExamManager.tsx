@@ -276,13 +276,13 @@ export function ExamManager({
                   {pendingExam === exam.id ? 'Güncelleniyor…' : exam.status === 'PUBLISHED' ? 'Kapat' : 'Yayınla'}
                 </button>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Link
                     href={`/dashboard/exams/${exam.id}/review`}
-                    className="p-1.5 rounded-lg text-slate-600 hover:text-indigo-600 hover:bg-white transition"
-                    title="Yapay Zeka Yanıt İnceleme"
+                    className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 transition"
+                    title="Yanıtları incele"
                   >
-                    <Eye className="w-4 h-4" />
+                    <Eye className="w-4 h-4" /> Yanıtları incele
                   </Link>
                   <Link
                     href={`/dashboard/exams/${exam.id}/analytics`}

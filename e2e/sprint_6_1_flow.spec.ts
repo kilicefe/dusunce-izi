@@ -127,7 +127,7 @@ test('EduAnalytics360 · two questions survive reload, submission and teacher re
   await expect(answer).toHaveCount(0);
   await student.close();
   await page.reload();
-  await page.getByRole('link', { name: /AI İnceleme/ }).click();
+  await page.getByRole('link', { name: 'Yanıtları incele' }).click();
   await expect(page.getByText(/Öğrenci Yanıtı: 1 \/ 2/)).toBeVisible();
   await expect(page.getByText(/Analiz sırada/)).toBeVisible();
   for (const [n, text] of [[1, 'Birinci yanıt'], [2, 'İkinci yanıt']] as const) {

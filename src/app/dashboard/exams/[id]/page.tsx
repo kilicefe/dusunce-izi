@@ -34,7 +34,7 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ id:
             href={`/dashboard/exams/${exam.id}/review`}
             className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 text-xs font-semibold hover:bg-indigo-100 transition"
           >
-            <Eye className="w-4 h-4" /> AI İnceleme Arayüzü
+            <Eye className="w-4 h-4" /> Yanıtları incele
           </Link>
           <Link
             href={`/dashboard/exams/${exam.id}/analytics`}

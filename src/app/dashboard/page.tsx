@@ -99,9 +99,9 @@ export default async function DashboardPage() {
           <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
             <Eye className="w-5 h-5" />
           </div>
-          <h3 className="font-bold text-slate-900 text-base">Yapay Zeka & Öğretmen Onay Alanı</h3>
+          <h3 className="font-bold text-slate-900 text-base">Yanıt inceleme ve öğretmen onayı</h3>
           <p className="text-xs text-slate-500 leading-relaxed">
-            Metin, el yazısı OCR ve ses çözümlemelerinden elde edilen AI analizlerini inceleyin ve onaylayın.
+            Öğrenci yanıtlarını beklenen kavramlarla karşılaştırın, puan verin ve geri bildiriminizi kaydedin.
           </p>
           <Link
             href="/dashboard/exams"

@@ -35,6 +35,19 @@ describe('teacher-led text review', () => {
     expect(result.analysisJson.conceptualUnderstanding.overallLevel.score).toBeNull();
   });
 
+  it('flags temperature transfer language for review only in a heat question', () => {
+    const typedText = 'Metalden suya sıcaklık geçer.';
+    const result = reviewText({ ...input, typedText }).analysisJson;
+    expect(result.conceptualUnderstanding.misconceptions).toMatchObject([{
+      code: 'HEAT-TEMPERATURE', status: 'INSUFFICIENT_EVIDENCE', evidence: typedText,
+    }]);
+    expect(result.recommendedTeacherFeedback.promptingQuestion).toContain('Termometre');
+    expect(reviewText({ ...input, expectedConcepts: [], typedText })
+      .analysisJson.conceptualUnderstanding.misconceptions).toEqual([]);
+    expect(reviewText({ ...input, typedText: 'Sıcaklık alışverişi değil ısı alışverişi olur.' })
+      .analysisJson.conceptualUnderstanding.misconceptions).toEqual([]);
+  });
+
   it('reports absent criteria and refuses blank or multimodal evidence', () => {
     expect(reviewText({ ...input, expectedConcepts: [], typedText: 'Yanıt' }).analysisJson.analysisSummary).toContain('tanımlanmamış');
     expect(() => reviewText({ ...input, typedText: ' ' })).toThrow('TEXT_ONLY_REQUIRED');

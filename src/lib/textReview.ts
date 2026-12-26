@@ -3,7 +3,7 @@ import { QualitativeAnalysisSchema } from './zodSchemas';
 
 export const TEXT_REVIEW_MODEL = 'tr-concept-review-v1';
 
-function words(s: string) {
+function words(s: string): string[] {
   return s.normalize('NFC').toLocaleLowerCase('tr-TR').match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
@@ -26,11 +26,13 @@ function conceptMention(tokens: string[], label: string) {
   // Common paraphrases of heat transfer. Only use these for the named concepts.
   const heat = tokens.some(w => ['ısı', 'ısının', 'ısıyı', 'ısıya'].includes(w));
   const transfer = tokens.some(w => /^(aktarıl|aktarır|geçer|geçti|geçiş|ilet|akar|akış)/.test(w));
-  const hot = tokens.some(w => /^sıca[kğ]/.test(w) || w === 'yüksek');
-  const cold = tokens.some(w => /^soğu[kğ]/.test(w) || w === 'düşük');
+  const hot = tokens.some(w => /^sıca[kğ](?!lık)/.test(w));
+  const cold = tokens.some(w => /^soğu[kğ]/.test(w));
+  const gradient = tokens.some(w => w.startsWith('sıcaklı')) &&
+    tokens.some(w => w.startsWith('yüksek')) && tokens.some(w => w.startsWith('düşük'));
   if (name === 'ısı iletimi') return heat && tokens.some(w => /^ilet(im|ilir|ilerek|ir|ken|ti|erek)/.test(w));
-  if (name === 'sıcaklık farkı') return hot && cold;
-  if (name === 'ısı aktarımının yönü') return heat && transfer && hot && cold;
+  if (name === 'sıcaklık farkı') return (hot && cold) || gradient;
+  if (name === 'ısı aktarımının yönü') return heat && transfer && ((hot && cold) || gradient);
   return false;
 }
 
@@ -62,10 +64,25 @@ export function reviewText(input: QualitativeAnalysisInput): QualitativeAnalysis
       status: 'INSUFFICIENT_EVIDENCE', teacherDefined: true, confidence: 0,
       explanation: 'Benzer ifade bulundu. Öğrenci bu görüşü savunuyor mu, yoksa reddediyor mu?' }] : [];
   });
+  // Surface an observation for the teacher, including quotes that may be
+  // negated or challenged by the student. Never count it as a confirmed error.
+  const heatQuestion = concepts.some(c => words(c.conceptName).includes('ısı'));
+  const confusion = heatQuestion && sentences.find(s =>
+    /(?:^| )sıcaklık (?:alışverişi|aktarımı|geçer|aktarılır|iletilir|akışı)(?: |$)/.test(s.tokens.join(' ')) &&
+    !s.tokens.some(w => ['değil', 'değildir', 'yanlış', 'yanlıştır', 'hatalı', 'hatalıdır'].includes(w)));
+  if (confusion) {
+    check.push({ code: 'HEAT-TEMPERATURE', title: 'Isı ve sıcaklık ayrımı', evidence: confusion.quote,
+      sourceMode: 'DIRECT_TEXT', status: 'INSUFFICIENT_EVIDENCE', teacherDefined: false, confidence: 0,
+      explanation: 'Öğrenci ısı ile sıcaklığı karıştırmış olabilir. Sıcaklık farkı nedeniyle aktarılan enerjiye ısı denir. Sıcaklık ise ölçülen bir büyüklüktür.' });
+  }
   const summary = concepts.length
-    ? 'Beklenen ' + concepts.length + ' kavramdan ' + mentions.length + ' tanesi için metinde ifade bulundu.'
+    ? mentions.length
+      ? 'Beklenen ' + concepts.length + ' kavramdan ' + mentions.length + ' tanesi için metinde ifade bulundu.'
+      : 'Beklenen ' + concepts.length + ' kavramla doğrudan eşleşme bulunamadı. Öğrenci farklı sözcükler kullanmış olabilir.'
     : 'Bu soruda beklenen kavram tanımlanmamış. Yanıtı soru ve puanlama ölçütüyle karşılaştırın.';
-  const prompt = missing.length
+  const prompt = confusion
+    ? 'Sıcak ve soğuk iki cisim temas ettiğinde aralarında ne aktarılır? Termometrede okuduğumuz değer neyi gösterir?'
+    : missing.length
     ? '“' + missing[0].concept + '” kavramını bu örnek üzerinden nasıl açıklarsın?'
     : 'Yanıtındaki neden-sonuç ilişkisini hangi gözlemle desteklersin?';
   const analysisJson = QualitativeAnalysisSchema.parse({
@@ -82,6 +99,6 @@ export function reviewText(input: QualitativeAnalysisInput): QualitativeAnalysis
     analysisConfidence: 0, requiresTeacherReview: true, reviewReasons: ['TEACHER_SCORING_REQUIRED'],
   });
   return { analysisJson, rawOutput: JSON.stringify(analysisJson), confidence: 0,
-    requiresTeacherReview: true, reviewReasons: analysisJson.reviewReasons, promptVersion: 'tr-1',
+    requiresTeacherReview: true, reviewReasons: analysisJson.reviewReasons, promptVersion: 'tr-1.1',
     modelName: TEXT_REVIEW_MODEL, tokenUsage: 0, estimatedCost: 0, latencyMs: 0 };
 }

@@ -131,7 +131,7 @@ export function ReviewWorkspace({
           <Sparkles className="w-12 h-12 text-slate-300 mx-auto mb-3" />
           <h3 className="font-bold text-slate-800">Henüz incelenecek öğrenci yanıtı bulunmuyor</h3>
           <p className="text-xs text-slate-500 mt-1">
-            Öğrenciler sınav sorularını tamamladığında yapay zeka analizleri bu ekranda görünecektir.
+            Öğrenciler sınavı teslim ettiğinde yanıtlar ve ön inceleme sonuçları burada görünür.
           </p>
         </div>
       ) : (
@@ -317,10 +317,11 @@ export function ReviewWorkspace({
                       {local && (concepts.missingExpectedConcepts.length
                         ? concepts.missingExpectedConcepts.map((c: any) => <p key={c.concept}>• {c.concept}</p>)
                         : <p>Listelenecek kavram yok.</p>)}
-                      {local && !!concepts.misconceptions.length && <p className="font-semibold">Kontrol edilmesi gereken ifadeler</p>}
+                      {local && !!concepts.misconceptions.length && <p className="font-semibold border-t border-amber-200 pt-2">Kontrol edilmesi gereken ifadeler</p>}
                       {(aiAnalysis.conceptualUnderstanding?.misconceptions || []).map((m: any, idx: number) => (
                         <div key={idx} className="text-xs">
-                          • <span className="font-bold">{local ? m.evidence : m.code}</span> {m.explanation || m.title}
+                          {local ? <><strong>{m.title}</strong><blockquote className="my-1 italic">“{m.evidence}”</blockquote></> : <strong>{m.code} </strong>}
+                          {m.explanation || m.title}
                         </div>
                       ))}
                     </div>
